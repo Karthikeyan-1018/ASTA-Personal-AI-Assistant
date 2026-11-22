@@ -15,6 +15,7 @@ import { useTheme } from '../../theme/themeContext';
 import { useTasks } from '../../hooks/useTasksContext';
 import { TaskCategory, TaskPriority } from '../../types/task';
 import { Icon } from '../common/Icon';
+import { formatLocalDate } from '../../utils/dateUtils';
 
 interface TaskFormBottomSheetProps {
   visible: boolean;
@@ -50,9 +51,11 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [category, setCategory] = useState<TaskCategory>(
-    (initialCategory as TaskCategory) || 'assignments'
+    initialCategory && CATEGORIES.includes(initialCategory as TaskCategory)
+      ? (initialCategory as TaskCategory)
+      : 'assignments'
   );
-  const [dueDate, setDueDate] = useState(initialDate || new Date().toISOString().slice(0, 10));
+  const [dueDate, setDueDate] = useState(initialDate || formatLocalDate());
   const [dueTime, setDueTime] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -75,13 +78,49 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
 
   const handleSave = async () => {
     const trimmedTitle = title.trim();
+    const trimmedDescription = description.trim();
+    const trimmedDueDate = dueDate.trim();
+    const trimmedDueTime = dueTime.trim();
+
     if (!trimmedTitle) {
       Alert.alert('Title required', 'Please enter a task name.');
       return;
     }
 
-    if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate.trim())) {
-      Alert.alert('Invalid date', 'Please use YYYY-MM-DD format, e.g. 2026-11-21');
+    if (trimmedTitle.length > 255) {
+      Alert.alert('Title is too long', 'ASTA accepts task titles up to 255 characters. Shorten the title before saving.');
+      return;
+    }
+
+    if (trimmedDescription.length > 5000) {
+      Alert.alert('Description is too long', 'ASTA accepts descriptions up to 5,000 characters. Shorten the description before saving.');
+      return;
+    }
+
+    if (trimmedDueDate) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmedDueDate);
+      if (!match) {
+        Alert.alert('Invalid date', 'Use the YYYY-MM-DD format, for example 2026-11-21.');
+        return;
+      }
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      const isLeapYear = year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0);
+      const daysInMonth = [31, isLeapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+      if (year < 1 || month < 1 || month > 12 || day < 1 || day > daysInMonth[month - 1]) {
+        Alert.alert('Invalid date', 'Enter a real calendar date, such as 2026-11-21.');
+        return;
+      }
+    }
+
+    if (trimmedDueTime && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(trimmedDueTime)) {
+      Alert.alert('Invalid time', 'Enter a 24-hour time in HH:MM format, from 00:00 to 23:59.');
+      return;
+    }
+
+    if (trimmedDueTime && !trimmedDueDate) {
+      Alert.alert('Due date required', 'ASTA requires a due date when a due time is set. Add a date or clear the time.');
       return;
     }
 
@@ -89,11 +128,11 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
     try {
       await addNewTask({
         title: trimmedTitle,
-        description: description.trim() || null,
+        description: trimmedDescription || null,
         category,
         priority,
-        due_date: dueDate.trim() || null,
-        due_time: dueTime.trim() || null,
+        due_date: trimmedDueDate || null,
+        due_time: trimmedDueTime || null,
       });
       onClose();
     } catch (err: any) {
@@ -106,7 +145,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
   const setQuickDate = (daysFromToday: number) => {
     const d = new Date();
     d.setDate(d.getDate() + daysFromToday);
-    setDueDate(d.toISOString().slice(0, 10));
+    setDueDate(formatLocalDate(d));
   };
 
   return (
@@ -153,6 +192,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
               ref={titleInputRef}
               value={title}
               onChangeText={setTitle}
+              maxLength={255}
               placeholder="What needs to be done?"
               placeholderTextColor={colors.textMuted}
               style={[
@@ -169,6 +209,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
             <TextInput
               value={description}
               onChangeText={setDescription}
+              maxLength={5000}
               placeholder="Add details, notes, or instructions (optional)"
               placeholderTextColor={colors.textMuted}
               multiline
@@ -194,7 +235,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
               ].map((q) => {
                 const target = new Date();
                 target.setDate(target.getDate() + q.days);
-                const iso = target.toISOString().slice(0, 10);
+                const iso = formatLocalDate(target);
                 const isSelected = dueDate === iso;
 
                 return (

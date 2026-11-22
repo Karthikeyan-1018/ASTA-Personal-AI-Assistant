@@ -1,10 +1,12 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   SafeAreaView,
   StatusBar,
   StyleSheet,
   View,
   Modal,
+  Platform,
+  Keyboard,
 } from 'react-native';
 import { ThemeProvider, useTheme } from './theme/themeContext';
 import { NavigationProvider, useNavigation } from './navigation/NavigationContext';
@@ -27,6 +29,15 @@ import { RemindersScreen } from './features/reminders/RemindersScreen';
 function MainAppShell() {
   const { colors, isDark } = useTheme();
   const { currentTab, activeModal, closeModal } = useNavigation();
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
 
   useEffect(() => {
     // Ensure SQLite database and tables are initialized
@@ -36,12 +47,21 @@ function MainAppShell() {
   }, []);
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+    <SafeAreaView
+      style={[
+        styles.safeArea,
+        {
+          backgroundColor: colors.background,
+          paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0,
+        },
+      ]}
+    >
       <StatusBar
         barStyle={isDark ? 'light-content' : 'dark-content'}
       />
 
       <View style={styles.mainContainer}>
+        <View style={styles.screenContainer}>
         {/* Tab Router */}
         {currentTab === 'home' && <DashboardScreen />}
         {currentTab === 'tasks' && <TasksScreen />}
@@ -54,8 +74,10 @@ function MainAppShell() {
           <FloatingActionButton />
         )}
 
-        {/* Persistent Bottom Tab Bar */}
-        <BottomTabBar />
+        </View>
+
+        {/* Custom tab bar hides while the keyboard is open (tabBarHideOnKeyboard). */}
+        <BottomTabBar hidden={keyboardVisible} />
 
         {/* Global Modals */}
         {/* 1. Quick Task Creation Bottom Sheet */}
@@ -133,6 +155,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   mainContainer: {
+    flex: 1,
+  },
+  screenContainer: {
     flex: 1,
     position: 'relative',
   },

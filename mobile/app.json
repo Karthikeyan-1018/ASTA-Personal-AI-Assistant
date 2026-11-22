@@ -1,16 +1,31 @@
 {
   "expo": {
-    "name": "ASTA Mobile",
+    "name": "Asta",
     "slug": "asta-mobile",
     "scheme": "asta",
-    "version": "1.0.0",
+    "version": "1.0.2",
+    "icon": "./assets/asta-icon.png",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "color": "#6366F1",
+          "defaultChannel": "asta-reminders"
+        }
+      ]
+    ],
     "ios": {
       "supportsTablet": true
     },
     "android": {
-      "package": "com.asta.mobile"
+      "package": "com.asta.mobile",
+      "versionCode": 4,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/asta-icon.png",
+        "backgroundColor": "#050B24"
+      }
     },
     "extra": {
       "eas": {

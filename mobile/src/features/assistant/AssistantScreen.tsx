@@ -8,12 +8,14 @@ import {
   Pressable,
   KeyboardAvoidingView,
   Platform,
+  Keyboard,
 } from 'react-native';
 import { useTheme } from '../../theme/themeContext';
 import { useTasks } from '../../hooks/useTasksContext';
 import { ChatMessage } from '../../types/assistant';
 import { assistantService } from '../../services/assistantService';
 import { Icon } from '../../components/common/Icon';
+import { BOTTOM_TAB_BAR_HEIGHT } from '../../navigation/BottomTabBar';
 
 export const AssistantScreen: React.FC = () => {
   const { colors, borderRadius, spacing } = useTheme();
@@ -35,12 +37,21 @@ export const AssistantScreen: React.FC = () => {
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [hasSentMessage, setHasSentMessage] = useState(false);
 
   const scrollRef = useRef<any>(null);
 
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: true });
   }, [messages, isTyping]);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const subscription = Keyboard.addListener(showEvent, () => {
+      requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
+    });
+    return () => subscription.remove();
+  }, []);
 
   const handleSend = async (textToSend?: string) => {
     const query = (textToSend || inputText).trim();
@@ -54,6 +65,7 @@ export const AssistantScreen: React.FC = () => {
     };
 
     setMessages((prev) => [...prev, userMsg]);
+    setHasSentMessage(true);
     setInputText('');
     setIsTyping(true);
 
@@ -149,8 +161,8 @@ export const AssistantScreen: React.FC = () => {
   return (
     <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={BOTTOM_TAB_BAR_HEIGHT}
     >
       {/* Header */}
       <View style={[styles.header, { paddingHorizontal: spacing.lg, paddingTop: spacing.md }]}>
@@ -212,7 +224,7 @@ export const AssistantScreen: React.FC = () => {
               </View>
 
               {/* Suggested Prompt Chips */}
-              {msg.suggestedPrompts && (
+              {!hasSentMessage && msg.suggestedPrompts && (
                 <View style={styles.promptChipsRow}>
                   {msg.suggestedPrompts.map((prompt) => (
                     <Pressable
@@ -445,10 +457,6 @@ const styles = StyleSheet.create({
   inputContainer: {
     paddingVertical: 10,
     borderTopWidth: 1,
-    position: 'absolute',
-    bottom: 56, // above bottom navigation tab bar
-    left: 0,
-    right: 0,
   },
   listeningBanner: {
     padding: 6,

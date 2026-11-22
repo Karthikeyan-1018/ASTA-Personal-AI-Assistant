@@ -10,7 +10,7 @@ import { useTheme } from '../../theme/themeContext';
 import { useTasks } from '../../hooks/useTasksContext';
 import { useNavigation } from '../../navigation/NavigationContext';
 import { TaskCard } from '../../components/tasks/TaskCard';
-import { getMonthDays, getWeekDays, formatFriendlyDate } from '../../utils/dateUtils';
+import { getMonthDays, getWeekDays, formatDateWithWeekday, formatLocalDate, parseLocalDate } from '../../utils/dateUtils';
 import { Icon } from '../../components/common/Icon';
 
 type CalendarViewMode = 'month' | 'week';
@@ -21,7 +21,7 @@ export const CalendarScreen: React.FC = () => {
   const { openModal } = useNavigation();
 
   const today = new Date();
-  const todayStr = today.toISOString().slice(0, 10);
+  const todayStr = formatLocalDate(today);
 
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
   const [currentMonthIndex, setCurrentMonthIndex] = useState(today.getMonth()); // 0-11
@@ -67,7 +67,21 @@ export const CalendarScreen: React.FC = () => {
     () => getMonthDays(currentYear, currentMonthIndex),
     [currentYear, currentMonthIndex]
   );
-  const weekDays = useMemo(() => getWeekDays(new Date(selectedDate)), [selectedDate]);
+  const weekDays = useMemo(() => getWeekDays(parseLocalDate(selectedDate)), [selectedDate]);
+  const weekOverview = useMemo(() => Array.from({ length: 7 }, (_, offset) => {
+    const date = new Date(today);
+    date.setDate(today.getDate() + offset);
+    const dateStr = formatLocalDate(date);
+    const openTaskCount = tasks.filter((task) =>
+      task.due_date === dateStr && !task.is_completed && task.status !== 'cancelled'
+    ).length;
+    return {
+      dateStr,
+      weekday: date.toLocaleDateString('en-US', { weekday: 'short' }),
+      day: date.getDate(),
+      openTaskCount,
+    };
+  }), [tasks, todayStr]);
 
   // Tasks for the selected date
   const selectedDayTasks = useMemo(() => {
@@ -77,7 +91,7 @@ export const CalendarScreen: React.FC = () => {
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={[styles.content, { paddingBottom: 120 }]}
+      contentContainerStyle={[styles.content, { paddingBottom: 150 }]}
       showsVerticalScrollIndicator={false}
     >
       {/* Header and View Mode Toggle */}
@@ -118,12 +132,18 @@ export const CalendarScreen: React.FC = () => {
           <View style={styles.navArrows}>
             <Pressable
               onPress={prevMonth}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Previous month"
               style={[styles.arrowBtn, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.xs }]}
             >
               <Text style={[styles.arrowText, { color: colors.textPrimary }]}>‹</Text>
             </Pressable>
             <Pressable
               onPress={nextMonth}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Next month"
               style={[styles.arrowBtn, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.xs }]}
             >
               <Text style={[styles.arrowText, { color: colors.textPrimary }]}>›</Text>
@@ -261,11 +281,39 @@ export const CalendarScreen: React.FC = () => {
         )}
       </View>
 
+      {viewMode === 'month' ? (
+        <View style={[styles.weekOverviewCard, { backgroundColor: colors.surface, borderColor: colors.cardBorder, borderRadius: borderRadius.lg, marginHorizontal: spacing.lg }]}>
+          <Text style={[styles.weekOverviewTitle, { color: colors.textSecondary }]}>NEXT 7 DAYS</Text>
+          <View style={styles.weekOverviewRow}>
+            {weekOverview.map((day) => {
+              const isSelected = selectedDate === day.dateStr;
+              return (
+                <Pressable
+                  key={day.dateStr}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${day.weekday}, ${day.day}: ${day.openTaskCount} open tasks`}
+                  onPress={() => setSelectedDate(day.dateStr)}
+                  style={[styles.weekOverviewDay, { backgroundColor: isSelected ? colors.accent : 'transparent', borderRadius: borderRadius.sm }]}
+                >
+                  <Text style={[styles.weekOverviewWeekday, { color: isSelected ? '#FFFFFF' : colors.textMuted }]}>{day.weekday}</Text>
+                  <Text style={[styles.weekOverviewNumber, { color: isSelected ? '#FFFFFF' : colors.textPrimary }]}>{day.day}</Text>
+                  {day.openTaskCount > 0 ? (
+                    <Text style={[styles.weekOverviewCount, { color: isSelected ? '#FFFFFF' : colors.accentLight }]}>
+                      {day.openTaskCount}
+                    </Text>
+                  ) : <View style={styles.weekOverviewCountSpacer} />}
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+
       {/* Selected Day Header & Add Task CTA */}
       <View style={[styles.agendaHeaderRow, { paddingHorizontal: spacing.lg }]}>
         <View>
           <Text style={[styles.agendaTitle, { color: colors.textPrimary }]}>
-            Agenda · {formatFriendlyDate(selectedDate)}
+            Agenda · {formatDateWithWeekday(selectedDate)}
           </Text>
           <Text style={[styles.agendaSubtitle, { color: colors.textSecondary }]}>
             {selectedDayTasks.length} {selectedDayTasks.length === 1 ? 'deadline' : 'deadlines'} scheduled
@@ -299,7 +347,7 @@ export const CalendarScreen: React.FC = () => {
             <Text style={styles.emptyDayIcon}>◷</Text>
             <Text style={[styles.emptyDayTitle, { color: colors.textPrimary }]}>Nothing scheduled</Text>
             <Text style={[styles.emptyDaySub, { color: colors.textMuted }]}>
-              You have no deadlines due on {selectedDate}.
+              You have no deadlines due on {formatDateWithWeekday(selectedDate)}.
             </Text>
           </View>
         ) : (
@@ -357,8 +405,8 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   arrowBtn: {
-    width: 28,
-    height: 28,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -372,26 +420,67 @@ const styles = StyleSheet.create({
     padding: 14,
     marginBottom: 20,
   },
+  weekOverviewCard: {
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 18,
+  },
+  weekOverviewTitle: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+    marginBottom: 8,
+  },
+  weekOverviewRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-start',
+  },
+  weekOverviewDay: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 6,
+  },
+  weekOverviewWeekday: {
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  weekOverviewNumber: {
+    fontSize: 13,
+    fontWeight: '800',
+    marginTop: 3,
+  },
+  weekOverviewCount: {
+    fontSize: 9,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  weekOverviewCountSpacer: {
+    height: 13,
+    marginTop: 2,
+  },
   weekHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
+    justifyContent: 'flex-start',
     marginBottom: 8,
   },
   weekDayHeader: {
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.8,
-    width: 38,
+    flex: 1,
     textAlign: 'center',
   },
   monthGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-around',
+    justifyContent: 'flex-start',
   },
   dayCell: {
-    width: 40,
-    height: 40,
+    width: '14.2857%',
+    flexBasis: '14.2857%',
+    maxWidth: '14.2857%',
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     marginVertical: 2,
@@ -416,7 +505,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   weekCell: {
-    width: 42,
+    flex: 1,
     paddingVertical: 8,
     alignItems: 'center',
   },

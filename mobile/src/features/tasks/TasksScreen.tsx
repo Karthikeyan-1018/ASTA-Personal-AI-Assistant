@@ -13,6 +13,7 @@ import { useNavigation } from '../../navigation/NavigationContext';
 import { TaskCard } from '../../components/tasks/TaskCard';
 import { TaskCategory, TaskFilter, TaskSortOption, LocalTask } from '../../types/task';
 import { Icon } from '../../components/common/Icon';
+import { formatLocalDate } from '../../utils/dateUtils';
 
 const FILTERS: { id: TaskFilter; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -45,7 +46,7 @@ export const TasksScreen: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOption, setSortOption] = useState<TaskSortOption>('created_at');
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = formatLocalDate();
 
   // Filter & sort logic
   const filteredTasks = useMemo(() => {
@@ -125,6 +126,9 @@ export const TasksScreen: React.FC = () => {
           <Text style={[styles.screenTitle, { color: colors.textPrimary }]}>Tasks</Text>
           <Pressable
             onPress={cycleSort}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`Sort tasks by ${sortLabels[sortOption]}`}
             style={[
               styles.sortBtn,
               { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.sm },
@@ -167,9 +171,9 @@ export const TasksScreen: React.FC = () => {
       {/* Main Filter Tabs */}
       <ScrollView
         horizontal
-        showsHorizontalScrollIndicator={false}
+        showsHorizontalScrollIndicator
         style={styles.filterScroll}
-        contentContainerStyle={[styles.filterScrollContent, { paddingHorizontal: spacing.lg }]}
+        contentContainerStyle={[styles.filterScrollContent, { paddingLeft: spacing.lg, paddingRight: spacing.lg + 20 }]}
       >
         {FILTERS.map((f) => {
           const isActive = activeFilter === f.id;
@@ -201,9 +205,9 @@ export const TasksScreen: React.FC = () => {
       {/* Category Pills Strip */}
       <ScrollView
         horizontal
-        showsHorizontalScrollIndicator={false}
+        showsHorizontalScrollIndicator
         style={styles.categoryScroll}
-        contentContainerStyle={[styles.categoryScrollContent, { paddingHorizontal: spacing.lg }]}
+        contentContainerStyle={[styles.categoryScrollContent, { paddingLeft: spacing.lg, paddingRight: spacing.lg + 20 }]}
       >
         {CATEGORIES.map((cat) => {
           const isSelected = selectedCategory === cat.id;

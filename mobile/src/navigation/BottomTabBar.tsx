@@ -5,6 +5,9 @@ import { useNavigation, MainTab } from './NavigationContext';
 import { useTasks } from '../hooks/useTasksContext';
 import { Icon, IconName } from '../components/common/Icon';
 
+// Matches the fixed vertical space reserved by this custom tab bar.
+export const BOTTOM_TAB_BAR_HEIGHT = Platform.OS === 'ios' ? 85 : 73;
+
 interface TabItem {
   id: MainTab;
   label: string;
@@ -19,12 +22,14 @@ const TABS: TabItem[] = [
   { id: 'profile', label: 'Profile', icon: 'profile' },
 ];
 
-export const BottomTabBar: React.FC = () => {
+export const BottomTabBar: React.FC<{ hidden?: boolean }> = ({ hidden = false }) => {
   const { colors, borderRadius, spacing } = useTheme();
   const { currentTab, switchTab } = useNavigation();
   const { tasks } = useTasks();
 
   const pendingCount = tasks.filter((t) => !t.is_completed).length;
+
+  if (hidden) return null;
 
   return (
     <View
@@ -67,14 +72,16 @@ export const BottomTabBar: React.FC = () => {
               ) : null}
             </View>
             <Text style={[styles.tabLabel, { color }]}>{tab.label}</Text>
-            {isActive ? (
-              <View
-                style={[
-                  styles.activeIndicatorDot,
-                  { backgroundColor: colors.accent, borderRadius: borderRadius.full },
-                ]}
-              />
-            ) : null}
+            <View
+              style={[
+                styles.activeIndicatorDot,
+                {
+                  backgroundColor: colors.accent,
+                  borderRadius: borderRadius.full,
+                  opacity: isActive ? 1 : 0,
+                },
+              ]}
+            />
           </Pressable>
         );
       })}
@@ -89,10 +96,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderTopWidth: 1,
     paddingTop: 8,
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
     elevation: 8,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: -2 },
@@ -101,8 +104,9 @@ const styles = StyleSheet.create({
   },
   tabButton: {
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 4,
+    justifyContent: 'flex-start',
+    height: 52,
+    paddingTop: 4,
     paddingHorizontal: 12,
     minWidth: 64,
   },
@@ -121,7 +125,8 @@ const styles = StyleSheet.create({
   activeIndicatorDot: {
     width: 4,
     height: 4,
-    marginTop: 3,
+    position: 'absolute',
+    bottom: 0,
   },
   counterBadge: {
     position: 'absolute',

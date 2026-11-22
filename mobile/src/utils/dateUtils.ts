@@ -1,16 +1,36 @@
+export function formatLocalDate(date: Date = new Date()): string {
+  const year = String(date.getFullYear()).padStart(4, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function parseLocalDate(dateStr: string): Date {
+  const [year, month, day] = dateStr.split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+export function formatDateWithWeekday(dateStr: string): string {
+  return parseLocalDate(dateStr).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
 export function formatFriendlyDate(dateStr: string | null): string {
   if (!dateStr) return 'No due date';
   
   const today = new Date();
-  const todayStr = today.toISOString().slice(0, 10);
+  const todayStr = formatLocalDate(today);
   
   const tomorrow = new Date(today);
   tomorrow.setDate(tomorrow.getDate() + 1);
-  const tomorrowStr = tomorrow.toISOString().slice(0, 10);
+  const tomorrowStr = formatLocalDate(tomorrow);
 
   const yesterday = new Date(today);
   yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().slice(0, 10);
+  const yesterdayStr = formatLocalDate(yesterday);
 
   if (dateStr === todayStr) return 'Today';
   if (dateStr === tomorrowStr) return 'Tomorrow';
@@ -71,7 +91,7 @@ export function getMonthDays(year: number, monthIndex: number): { day: number; d
 }
 
 export function getWeekDays(centerDate: Date = new Date()): { dayName: string; dayNumber: number; dateStr: string; isToday: boolean }[] {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = formatLocalDate();
   const currentDay = centerDate.getDay(); // 0 is Sunday
   const startOfWeek = new Date(centerDate);
   startOfWeek.setDate(centerDate.getDate() - currentDay);
@@ -82,7 +102,7 @@ export function getWeekDays(centerDate: Date = new Date()): { dayName: string; d
   for (let i = 0; i < 7; i++) {
     const d = new Date(startOfWeek);
     d.setDate(startOfWeek.getDate() + i);
-    const dateStr = d.toISOString().slice(0, 10);
+    const dateStr = formatLocalDate(d);
     days.push({
       dayName: dayNames[i],
       dayNumber: d.getDate(),

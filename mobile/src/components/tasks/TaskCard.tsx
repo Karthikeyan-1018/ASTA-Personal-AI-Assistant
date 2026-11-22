@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { useTheme } from '../../theme/themeContext';
 import { LocalTask } from '../../types/task';
 import { Badge } from '../common/Badge';
-import { formatFriendlyDate } from '../../utils/dateUtils';
+import { formatFriendlyDate, formatLocalDate } from '../../utils/dateUtils';
 import { useNavigation } from '../../navigation/NavigationContext';
 
 interface TaskCardProps {
@@ -22,6 +22,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onToggle, onPress }) =
   };
 
   const isCompleted = task.is_completed || task.status === 'completed';
+  const isOverdue = Boolean(
+    task.due_date && task.due_date < formatLocalDate() && !isCompleted && task.status !== 'cancelled'
+  );
   const friendlyDueDate = formatFriendlyDate(task.due_date);
   const completedSubtasks = task.subtasks.filter((s) => s.is_completed).length;
   const totalSubtasks = task.subtasks.length;
@@ -61,7 +64,10 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onToggle, onPress }) =
           {/* Checkbox */}
           <Pressable
             hitSlop={12}
-            onPress={() => onToggle(task.local_id)}
+            onPress={(event) => {
+              event.stopPropagation();
+              onToggle(task.local_id);
+            }}
             style={({ pressed }) => [
               styles.checkbox,
               {
@@ -115,6 +121,15 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onToggle, onPress }) =
             </View>
           ) : null}
 
+          {isOverdue ? (
+            <Badge
+              type="custom"
+              label="OVERDUE"
+              color={colors.danger}
+              backgroundColor={colors.isDark ? 'rgba(239, 68, 68, 0.18)' : 'rgba(220, 38, 38, 0.1)'}
+            />
+          ) : null}
+
           {totalSubtasks > 0 ? (
             <View style={[styles.subtaskBadge, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.xs }]}>
               <Text style={[styles.subtaskText, { color: colors.textMuted }]}>
@@ -124,7 +139,17 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onToggle, onPress }) =
           ) : null}
 
           <View style={styles.syncWrap}>
-            <Badge type="sync" syncState={task.sync_state} />
+          <Badge
+            type="sync"
+            syncState={task.sync_state}
+            label={
+              isCompleted && task.sync_state === 'pending_sync'
+                ? 'DONE · WAITING TO SYNC'
+                : isCompleted && task.sync_state === 'sync_failed'
+                ? 'DONE · SYNC FAILED'
+                : undefined
+            }
+          />
           </View>
         </View>
       </View>

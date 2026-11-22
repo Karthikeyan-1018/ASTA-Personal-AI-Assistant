@@ -89,23 +89,23 @@ export const Badge: React.FC<BadgeProps> = ({
   } else if (type === 'sync' && syncState) {
     switch (syncState) {
       case 'synced':
-        text = 'SYNCED';
+        text = label || 'SYNCED';
         badgeColor = colors.syncSynced;
         badgeBg = colors.isDark ? 'rgba(16, 185, 129, 0.15)' : 'rgba(5, 150, 105, 0.1)';
         break;
       case 'pending_sync':
-        text = 'PENDING SYNC';
+        text = label || 'PENDING SYNC';
         badgeColor = colors.syncPending;
         badgeBg = colors.isDark ? 'rgba(245, 158, 11, 0.18)' : 'rgba(217, 119, 6, 0.12)';
         break;
       case 'sync_failed':
-        text = 'SYNC FAILED';
+        text = label || 'SYNC FAILED';
         badgeColor = colors.syncFailed;
         badgeBg = colors.isDark ? 'rgba(239, 68, 68, 0.2)' : 'rgba(220, 38, 38, 0.12)';
         break;
       case 'local_only':
       default:
-        text = 'LOCAL ONLY';
+        text = label || 'LOCAL ONLY';
         badgeColor = colors.textMuted;
         badgeBg = colors.badgeBg;
         break;

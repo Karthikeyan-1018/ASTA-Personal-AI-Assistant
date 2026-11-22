@@ -25,6 +25,7 @@ export const SettingsScreen: React.FC = () => {
   const [serverUrlInput, setServerUrlInput] = useState(syncStatus.serverUrl || '');
   const [usernameInput, setUsernameInput] = useState(syncStatus.username || '');
   const [passwordInput, setPasswordInput] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [mockModeEnabled, setMockModeEnabled] = useState(syncStatus.syncMode === 'mock');
 
@@ -89,7 +90,7 @@ export const SettingsScreen: React.FC = () => {
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={[styles.content, { paddingBottom: 110 }]}
+      contentContainerStyle={[styles.content, { paddingBottom: 170 }]}
       showsVerticalScrollIndicator={false}
     >
       {/* Header Profile Summary */}
@@ -157,6 +158,9 @@ export const SettingsScreen: React.FC = () => {
 
             <Pressable
               onPress={() => triggerSync()}
+              accessibilityRole="button"
+              accessibilityLabel={syncStatus.pendingCount > 0 ? 'Retry sync now' : 'Sync now'}
+              hitSlop={8}
               disabled={syncStatus.isSyncing}
               style={[
                 styles.syncNowBtn,
@@ -164,17 +168,17 @@ export const SettingsScreen: React.FC = () => {
               ]}
             >
               <Text style={styles.syncNowBtnText}>
-                {syncStatus.isSyncing ? 'Syncing…' : '↻ Sync Now'}
+                {syncStatus.isSyncing ? 'Syncing…' : syncStatus.pendingCount > 0 ? '↻ Retry Sync' : '↻ Sync Now'}
               </Text>
             </Pressable>
           </View>
 
           <View style={styles.syncDetails}>
             <Text style={[styles.syncDetailText, { color: colors.textSecondary }]}>
-              Last successful sync:{' '}
+                Last synced:{' '}
               <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>
                 {syncStatus.lastSyncTimestamp
-                  ? new Date(syncStatus.lastSyncTimestamp).toLocaleTimeString()
+                  ? new Date(syncStatus.lastSyncTimestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                   : 'Never'}
               </Text>
             </Text>
@@ -192,7 +196,9 @@ export const SettingsScreen: React.FC = () => {
             </Text>
 
             <Text style={[styles.statusMsgText, { color: colors.textMuted }]}>
-              {syncStatus.statusMessage}
+              {syncStatus.pendingCount > 0
+                ? 'Changes are saved on this phone. Tap Retry Sync to send them to the laptop.'
+                : syncStatus.statusMessage}
             </Text>
           </View>
 
@@ -251,6 +257,8 @@ export const SettingsScreen: React.FC = () => {
           />
           <Pressable
             onPress={handleSaveUrl}
+            accessibilityRole="button"
+            hitSlop={8}
             style={[
               styles.saveUrlBtn,
               { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.sm },
@@ -291,22 +299,34 @@ export const SettingsScreen: React.FC = () => {
                   },
                 ]}
               />
-              <TextInput
-                value={passwordInput}
-                onChangeText={setPasswordInput}
-                placeholder="Password"
-                placeholderTextColor={colors.textMuted}
-                secureTextEntry
-                style={[
-                  styles.inputField,
-                  {
-                    backgroundColor: colors.inputBackground,
-                    borderColor: colors.inputBorder,
-                    color: colors.textPrimary,
-                    borderRadius: borderRadius.sm,
-                  },
-                ]}
-              />
+              <View style={styles.passwordFieldWrap}>
+                <TextInput
+                  value={passwordInput}
+                  onChangeText={setPasswordInput}
+                  placeholder="Password"
+                  placeholderTextColor={colors.textMuted}
+                  secureTextEntry={!passwordVisible}
+                  style={[
+                    styles.inputField,
+                    styles.passwordInput,
+                    {
+                      backgroundColor: colors.inputBackground,
+                      borderColor: colors.inputBorder,
+                      color: colors.textPrimary,
+                      borderRadius: borderRadius.sm,
+                    },
+                  ]}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={passwordVisible ? 'Hide password' : 'Show password'}
+                  onPress={() => setPasswordVisible((visible) => !visible)}
+                  style={styles.passwordVisibilityButton}
+                  hitSlop={8}
+                >
+                  <Icon name={passwordVisible ? 'eye-off' : 'eye'} size={18} color={colors.textSecondary} />
+                </Pressable>
+              </View>
               <Pressable
                 onPress={handleSignIn}
                 disabled={isBusy}
@@ -434,7 +454,7 @@ export const SettingsScreen: React.FC = () => {
         </View>
       </View>
 
-      {/* Storage Information & About ASTA */}
+      {/* Device storage */}
       <View style={{ paddingHorizontal: spacing.lg, marginTop: 20 }}>
         <Text style={[styles.sectionHeading, { color: colors.textSecondary }]}>DEVICE STORAGE</Text>
         <View
@@ -449,18 +469,33 @@ export const SettingsScreen: React.FC = () => {
           ]}
         >
           <Text style={[styles.storageText, { color: colors.textSecondary }]}>
-            Engine: Expo SQLite WAL database
-          </Text>
-          <Text style={[styles.storageText, { color: colors.textSecondary }]}>
             Local tasks stored: {tasks.length}
           </Text>
+        </View>
+      </View>
+
+      {/* Advanced device details */}
+      <View style={{ paddingHorizontal: spacing.lg, marginTop: 20 }}>
+        <Text style={[styles.sectionHeading, { color: colors.textSecondary }]}>ADVANCED</Text>
+        <View
+          style={[
+            styles.cardBox,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.cardBorder,
+              borderRadius: borderRadius.lg,
+              padding: 16,
+            },
+          ]}
+        >
+          <Text style={[styles.storageText, { color: colors.textSecondary }]}>Engine: Expo SQLite WAL database</Text>
           <Text style={[styles.storageText, { color: colors.textSecondary }]}>
             Tokens: Encrypted with Android SecureStore
           </Text>
         </View>
 
         <View style={styles.aboutBox}>
-          <Text style={[styles.aboutBrand, { color: colors.textPrimary }]}>ASTA Mobile 1.0.0</Text>
+          <Text style={[styles.aboutBrand, { color: colors.textPrimary }]}>Asta 1.0.0</Text>
           <Text style={[styles.aboutSub, { color: colors.textMuted }]}>
             Android companion for your personal ASTA AI system.
           </Text>
@@ -584,6 +619,25 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 13,
     borderWidth: 1,
+  },
+  passwordFieldWrap: {
+    position: 'relative',
+    marginHorizontal: 16,
+    marginBottom: 8,
+  },
+  passwordInput: {
+    marginHorizontal: 0,
+    marginBottom: 0,
+    paddingRight: 44,
+  },
+  passwordVisibilityButton: {
+    position: 'absolute',
+    right: 4,
+    top: 0,
+    bottom: 0,
+    width: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   saveUrlBtn: {
     marginHorizontal: 16,

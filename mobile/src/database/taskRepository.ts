@@ -12,6 +12,7 @@ import {
   TaskSortOption,
 } from '../types/task';
 import { enqueueSyncOperation } from '../sync/syncQueue';
+import { formatLocalDate } from '../utils/dateUtils';
 
 interface RawTaskRow {
   local_id: string;
@@ -261,7 +262,7 @@ export async function getFilteredTasks(
   searchQuery?: string,
   sortOption: TaskSortOption = 'created_at'
 ): Promise<LocalTask[]> {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = formatLocalDate();
 
   let filtered = tasks.filter((task) => {
     // 1. Text search

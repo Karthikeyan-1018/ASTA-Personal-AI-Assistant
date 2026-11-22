@@ -13,39 +13,35 @@ import { ProgressRing } from '../../components/common/ProgressRing';
 import { TaskCard } from '../../components/tasks/TaskCard';
 import { Icon, IconName } from '../../components/common/Icon';
 import { Header } from '../../components/common/Header';
+import { formatLocalDate } from '../../utils/dateUtils';
 
 export const DashboardScreen: React.FC = () => {
   const { colors, borderRadius, spacing } = useTheme();
   const { tasks, toggleTask, triggerSync } = useTasks();
   const { switchTab, openModal } = useNavigation();
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = formatLocalDate();
 
   // Statistics calculation based on real local SQLite data
-  const totalTasks = tasks.length;
-  const completedTasks = tasks.filter((t) => t.is_completed || t.status === 'completed').length;
-  const pendingTasks = tasks.filter((t) => !t.is_completed && t.status !== 'completed');
+  const activeTasks = tasks.filter(
+    (t) => !t.is_completed && t.status !== 'completed' && t.status !== 'cancelled'
+  );
   
-  const todayTasks = tasks.filter((t) => t.due_date === todayStr);
-  const todayCompleted = todayTasks.filter((t) => t.is_completed).length;
+  const todayTasks = tasks.filter((t) => t.due_date === todayStr && t.status !== 'cancelled');
+  const todayCompleted = todayTasks.filter((t) => t.is_completed || t.status === 'completed').length;
   const todayRemaining = todayTasks.length - todayCompleted;
   const todayProgress = todayTasks.length > 0 ? todayCompleted / todayTasks.length : 0;
 
-  const urgentTasks = pendingTasks.filter(
+  const urgentTasks = activeTasks.filter(
     (t) => t.priority === 'urgent' || t.priority === 'high'
   );
 
-  const upcomingTasks = pendingTasks
-    .filter((t) => t.due_date && t.due_date >= todayStr)
+  const upcomingTasks = activeTasks
+    .filter((t) => t.due_date && t.due_date > todayStr)
     .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''))
     .slice(0, 4);
 
   const quickActions: { label: string; icon: IconName; onPress: () => void }[] = [
-    {
-      label: 'New Task',
-      icon: 'plus',
-      onPress: () => openModal({ type: 'create_task' }),
-    },
     {
       label: 'Focus Timer',
       icon: 'clock',
@@ -66,7 +62,7 @@ export const DashboardScreen: React.FC = () => {
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={[styles.content, { paddingBottom: 110 }]}
+      contentContainerStyle={[styles.content, { paddingBottom: 150 }]}
       showsVerticalScrollIndicator={false}
     >
       <Header onSyncPress={() => triggerSync()} />
@@ -87,42 +83,46 @@ export const DashboardScreen: React.FC = () => {
             TODAY'S EXECUTION
           </Text>
           <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
-            Your day, organized.
+            {todayTasks.length === 0 ? 'Nothing due today' : "Today's progress"}
           </Text>
           <Text style={[styles.cardDesc, { color: colors.textSecondary }]}>
             {todayTasks.length === 0
-              ? 'No deadlines scheduled for today. Great time for deep work.'
+              ? 'Your schedule is clear. Add a task whenever you’re ready.'
               : `${todayCompleted} of ${todayTasks.length} tasks completed.`}
           </Text>
 
-          <View style={styles.progressStatsRow}>
-            <View style={styles.statItem}>
-              <Text style={[styles.statNum, { color: colors.textPrimary }]}>{todayTasks.length}</Text>
-              <Text style={[styles.statLabel, { color: colors.textMuted }]}>Today</Text>
+          {todayTasks.length > 0 ? (
+            <View style={styles.progressStatsRow}>
+              <View style={styles.statItem}>
+                <Text style={[styles.statNum, { color: colors.textPrimary }]}>{todayTasks.length}</Text>
+                <Text style={[styles.statLabel, { color: colors.textMuted }]}>Today</Text>
+              </View>
+              <View style={styles.statDivider} />
+              <View style={styles.statItem}>
+                <Text style={[styles.statNum, { color: colors.success }]}>{todayCompleted}</Text>
+                <Text style={[styles.statLabel, { color: colors.textMuted }]}>Done</Text>
+              </View>
+              <View style={styles.statDivider} />
+              <View style={styles.statItem}>
+                <Text style={[styles.statNum, { color: colors.warning }]}>{todayRemaining}</Text>
+                <Text style={[styles.statLabel, { color: colors.textMuted }]}>Remaining</Text>
+              </View>
             </View>
-            <View style={styles.statDivider} />
-            <View style={styles.statItem}>
-              <Text style={[styles.statNum, { color: colors.success }]}>{todayCompleted}</Text>
-              <Text style={[styles.statLabel, { color: colors.textMuted }]}>Done</Text>
-            </View>
-            <View style={styles.statDivider} />
-            <View style={styles.statItem}>
-              <Text style={[styles.statNum, { color: colors.warning }]}>{todayRemaining}</Text>
-              <Text style={[styles.statLabel, { color: colors.textMuted }]}>Remaining</Text>
-            </View>
-          </View>
+          ) : null}
         </View>
 
-        <View style={styles.cardRight}>
-          <ProgressRing
-            progress={todayTasks.length > 0 ? todayProgress : 0}
-            size={96}
-            strokeWidth={9}
-            color={colors.accentLight}
-            centerText={`${Math.round((todayTasks.length > 0 ? todayProgress : 0) * 100)}%`}
-            subText="DONE"
-          />
-        </View>
+        {todayTasks.length > 0 ? (
+          <View style={styles.cardRight}>
+            <ProgressRing
+              progress={todayProgress}
+              size={96}
+              strokeWidth={9}
+              color={colors.accentLight}
+              centerText={`${Math.round(todayProgress * 100)}%`}
+              subText="DONE"
+            />
+          </View>
+        ) : null}
       </View>
 
       {/* Quick Action Buttons */}
@@ -176,7 +176,7 @@ export const DashboardScreen: React.FC = () => {
       ) : null}
 
       {/* Today's Tasks */}
-      <View style={styles.sectionWrap}>
+      {todayTasks.length > 0 ? <View style={styles.sectionWrap}>
         <View style={styles.sectionHeaderRow}>
           <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>Today's Agenda</Text>
           <Pressable onPress={() => switchTab('tasks')}>
@@ -184,38 +184,10 @@ export const DashboardScreen: React.FC = () => {
           </Pressable>
         </View>
 
-        {todayTasks.length === 0 ? (
-          <View
-            style={[
-              styles.emptyStateCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-                borderRadius: borderRadius.lg,
-              },
-            ]}
-          >
-            <Text style={styles.emptyIcon}>✦</Text>
-            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>Clear Horizon</Text>
-            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-              No tasks due today. Tap the button below to add your next goal.
-            </Text>
-            <Pressable
-              onPress={() => openModal({ type: 'create_task', initialDate: todayStr })}
-              style={[
-                styles.emptyActionBtn,
-                { backgroundColor: colors.accent, borderRadius: borderRadius.sm },
-              ]}
-            >
-              <Text style={styles.emptyActionBtnText}>＋ Add task for today</Text>
-            </Pressable>
-          </View>
-        ) : (
-          todayTasks.map((task) => (
-            <TaskCard key={task.local_id} task={task} onToggle={toggleTask} />
-          ))
-        )}
-      </View>
+        {todayTasks.map((task) => (
+          <TaskCard key={task.local_id} task={task} onToggle={toggleTask} />
+        ))}
+      </View> : null}
 
       {/* Upcoming Deadlines */}
       {upcomingTasks.length > 0 ? (
@@ -350,37 +322,5 @@ const styles = StyleSheet.create({
   viewAllText: {
     fontSize: 12,
     fontWeight: '700',
-  },
-  emptyStateCard: {
-    padding: 24,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderStyle: 'dashed',
-  },
-  emptyIcon: {
-    fontSize: 26,
-    color: '#6366F1',
-    marginBottom: 8,
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  emptySubtitle: {
-    fontSize: 12,
-    textAlign: 'center',
-    marginTop: 4,
-    lineHeight: 18,
-    maxWidth: 240,
-  },
-  emptyActionBtn: {
-    marginTop: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-  },
-  emptyActionBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
   },
 });

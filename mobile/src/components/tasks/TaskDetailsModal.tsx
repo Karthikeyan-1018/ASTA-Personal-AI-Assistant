@@ -239,7 +239,17 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
             <View style={styles.badgesRow}>
               <Badge type="category" category={task.category} />
               <Badge type="priority" priority={task.priority} />
-              <Badge type="sync" syncState={task.sync_state} />
+              <Badge
+                type="sync"
+                syncState={task.sync_state}
+                label={
+                  isCompleted && task.sync_state === 'pending_sync'
+                    ? 'DONE · WAITING TO SYNC'
+                    : isCompleted && task.sync_state === 'sync_failed'
+                    ? 'DONE · SYNC FAILED'
+                    : undefined
+                }
+              />
             </View>
 
             {/* Quick Focus Action */}

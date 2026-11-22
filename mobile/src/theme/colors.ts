@@ -64,7 +64,7 @@ export const darkColors: ThemeColors = {
   cardBorder: 'rgba(255, 255, 255, 0.08)',
   modalBackground: '#11141E',
   textPrimary: '#F8FAFC',
-  textSecondary: '#94A3B8',
+  textSecondary: '#B8C2D3',
   textMuted: '#64748B',
   textInverse: '#0B0D13',
   accent: '#6366F1',

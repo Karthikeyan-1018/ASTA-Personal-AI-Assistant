@@ -4,7 +4,6 @@ import { useTheme } from '../../theme/themeContext';
 import { useTasks } from '../../hooks/useTasksContext';
 import { useNavigation } from '../../navigation/NavigationContext';
 import { formatGreeting } from '../../utils/dateUtils';
-import { Icon } from './Icon';
 
 interface HeaderProps {
   onSyncPress?: () => void;
@@ -35,7 +34,7 @@ export const Header: React.FC<HeaderProps> = ({ onSyncPress }) => {
     <View style={[styles.headerContainer, { paddingHorizontal: spacing.lg, paddingVertical: spacing.md }]}>
       {/* Top row: Brand & Status Pill */}
       <View style={styles.topRow}>
-        <View>
+        <View style={styles.greetingTextWrap}>
           <View style={styles.logoRow}>
             <View style={[styles.logoIconBadge, { backgroundColor: colors.accent, borderRadius: borderRadius.xs }]}>
               <Text style={styles.logoIconText}>✦</Text>
@@ -47,7 +46,10 @@ export const Header: React.FC<HeaderProps> = ({ onSyncPress }) => {
 
         {/* Sync Status Pill */}
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Sync status: ${syncStatus.statusMessage}. Tap to sync.`}
           onPress={handleSyncClick}
+          hitSlop={8}
           style={({ pressed }) => [
             styles.syncPill,
             {
@@ -106,25 +108,35 @@ export const Header: React.FC<HeaderProps> = ({ onSyncPress }) => {
       <View style={styles.greetingRow}>
         <View>
           <Text style={[styles.greetingLabel, { color: colors.textSecondary }]}>{greeting},</Text>
-          <Text style={[styles.userName, { color: colors.textPrimary }]}>{displayName}</Text>
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            style={[styles.userName, { color: colors.textPrimary }]}
+          >
+            {displayName}
+          </Text>
         </View>
 
-        <Pressable
-          onPress={() => switchTab('profile')}
-          style={({ pressed }) => [
-            styles.avatarButton,
-            {
-              backgroundColor: colors.surfaceSubtle,
-              borderColor: colors.border,
-              borderRadius: borderRadius.full,
-              opacity: pressed ? 0.8 : 1,
-            },
-          ]}
-        >
-          <Text style={[styles.avatarInitial, { color: colors.accentLight }]}>
-            {displayName.charAt(0).toUpperCase()}
-          </Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open profile and settings"
+            onPress={() => switchTab('profile')}
+            style={({ pressed }) => [
+              styles.avatarButton,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+                borderRadius: borderRadius.full,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            <Text style={[styles.avatarInitial, { color: colors.accentLight }]}>
+              {displayName.charAt(0).toUpperCase()}
+            </Text>
+          </Pressable>
+        </View>
       </View>
     </View>
   );
@@ -190,6 +202,16 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     marginTop: 4,
   },
+  greetingTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: 12,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   greetingLabel: {
     fontSize: 13,
     fontWeight: '500',
@@ -198,6 +220,7 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: '800',
     letterSpacing: -0.5,
+    maxWidth: '100%',
   },
   avatarButton: {
     width: 42,
