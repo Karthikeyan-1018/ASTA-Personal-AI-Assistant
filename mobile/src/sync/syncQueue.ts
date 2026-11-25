@@ -98,10 +98,16 @@ export async function markSyncItemFailed(queueId: string, errorMessage: string):
   );
 }
 
-export async function getPendingSyncCount(): Promise<number> {
+export async function getPendingSyncCounts(): Promise<{ pendingCount: number; failedCount: number }> {
   const db = await getDatabase();
-  const result = await db.getFirstAsync<{ count: number }>(
-    "SELECT COUNT(*) as count FROM sync_queue WHERE status IN ('queued', 'failed', 'processing')"
+  const result = await db.getFirstAsync<{ pending_count: number; failed_count: number }>(
+    `SELECT
+      COALESCE(SUM(CASE WHEN status IN ('queued', 'processing') THEN 1 ELSE 0 END), 0) AS pending_count,
+      COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed_count
+    FROM sync_queue`
   );
-  return result?.count || 0;
+  return {
+    pendingCount: result?.pending_count || 0,
+    failedCount: result?.failed_count || 0,
+  };
 }

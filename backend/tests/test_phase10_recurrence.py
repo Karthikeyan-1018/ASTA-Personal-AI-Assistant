@@ -188,6 +188,49 @@ class RecurrenceTestBase(unittest.IsolatedAsyncioTestCase):
 
 class RecurrenceGenerationTests(RecurrenceTestBase):
 
+    async def test_standalone_rule_creates_without_any_task_and_generates_idempotently(self):
+        async with self.SessionLocal() as session:
+            rule = await recurrence_service.create_standalone(
+                session=session,
+                user_id=self.alice_id,
+                values={
+                    "title": "Read lab notes",
+                    "priority": "high",
+                    "frequency": "daily",
+                    "start_date": date(2026, 11, 10),
+                    "anchor_time": time(9, 0),
+                    "timezone": "UTC",
+                },
+                now=FIXED_NOW,
+            )
+            self.assertIsNone(rule.task_id)
+            self.assertEqual(rule.title, "Read lab notes")
+
+            first = await recurrence_service.generate_due(session, rule, now=FIXED_NOW)
+            second = await recurrence_service.generate_due(session, rule, now=FIXED_NOW)
+
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 0)
+        self.assertEqual((await self._occurrences(rule.id)), [date(2026, 11, 10)])
+
+    async def test_yearly_rule_matches_its_start_month_and_day(self):
+        async with self.SessionLocal() as session:
+            rule = await recurrence_service.create_standalone(
+                session=session,
+                user_id=self.alice_id,
+                values={
+                    "title": "Annual review",
+                    "frequency": "yearly",
+                    "start_date": date(2026, 11, 10),
+                    "timezone": "UTC",
+                },
+                now=FIXED_NOW,
+            )
+            result = await recurrence_service.generate_due(
+                session, rule, now=FIXED_NOW + timedelta(days=365)
+            )
+        self.assertEqual([task.due_date for task in result], [date(2027, 11, 10)])
+
     async def test_daily_interval_generates_bounded_occurrences(self):
         rule = await self._create_rule(interval=2)
 

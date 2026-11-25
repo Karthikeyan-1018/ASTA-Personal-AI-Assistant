@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -16,6 +16,7 @@ import {
 import DeactivateRecurrenceDialog from '../components/recurrences/DeactivateRecurrenceDialog';
 import RecurrenceFormModal from '../components/recurrences/RecurrenceFormModal';
 import RecurrenceOccurrencesPanel from '../components/recurrences/RecurrenceOccurrencesPanel';
+import recurrencesApi from '../services/api/recurrences.api';
 import { useRecurrenceStore } from '../stores/recurrence.store';
 import { useTaskStore } from '../stores/task.store';
 import type { RecurrenceCreate, RecurrenceUpdate } from '../types/api.types';
@@ -25,11 +26,14 @@ import {
   formatIntervalUnit,
   formatRecurrenceInstant,
   formatWeekdays,
-  getRecurrenceCandidateTasks,
   resolveTaskTitle,
 } from '../utils/recurrence';
 
 type RecurrenceTab = 'all' | 'active' | 'inactive';
+function readRecurrenceTab(): RecurrenceTab {
+  const value = new URLSearchParams(window.location.search).get('tab');
+  return value === 'active' || value === 'inactive' ? value : 'all';
+}
 
 export const Recurrences: React.FC = () => {
   const rules = useRecurrenceStore((s) => s.rules);
@@ -60,18 +64,18 @@ export const Recurrences: React.FC = () => {
 
   const tasks = useTaskStore((s) => s.tasks);
 
-  const [activeTab, setActiveTab] = useState<RecurrenceTab>('all');
+  const [activeTab, setActiveTab] = useState<RecurrenceTab>(readRecurrenceTab);
   const [formMode, setFormMode] = useState<'create' | 'edit' | null>(null);
   const [editingRule, setEditingRule] = useState<RecurrenceRule | null>(null);
   const [deactivateTarget, setDeactivateTarget] =
     useState<RecurrenceRule | null>(null);
   const [occurrenceTarget, setOccurrenceTarget] =
     useState<RecurrenceRule | null>(null);
-
-  const candidateTasks = useMemo(
-    () => getRecurrenceCandidateTasks(tasks, rules),
-    [tasks, rules]
+  const [showWorkerInfo, setShowWorkerInfo] = useState(
+    () => localStorage.getItem('asta.recurrences.workerInfoDismissed') !== 'true'
   );
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [manualRunMessage, setManualRunMessage] = useState('');
 
   const activeCount = rules.filter((rule) => rule.isActive).length;
   const inactiveCount = rules.length - activeCount;
@@ -82,12 +86,12 @@ export const Recurrences: React.FC = () => {
     return true;
   });
 
-  const openCreateModal = () => {
+  const openCreateModal = useCallback(() => {
     clearCreateError();
     clearSuccess();
     setEditingRule(null);
     setFormMode('create');
-  };
+  }, [clearCreateError, clearSuccess]);
 
   const openEditModal = (rule: RecurrenceRule) => {
     clearUpdateError();
@@ -104,7 +108,7 @@ export const Recurrences: React.FC = () => {
   };
 
   const handleCreate = async (
-    taskId: number,
+    taskId: number | null,
     payload: RecurrenceCreate
   ): Promise<void> => {
     const created = await createRecurrence(taskId, payload);
@@ -142,13 +146,24 @@ export const Recurrences: React.FC = () => {
     void fetchOccurrences(rule.id);
   };
 
-  const createDisabled = candidateTasks.length === 0;
-  const createDisabledReason =
-    tasks.length === 0
-      ? 'Create a task with a due date first.'
-      : candidateTasks.length === 0
-        ? 'Every open task with a due date already has a recurrence rule.'
-        : undefined;
+  const changeTab = (tab: RecurrenceTab) => {
+    setActiveTab(tab);
+    const url = new URL(window.location.href);
+    if (tab === 'all') url.searchParams.delete('tab'); else url.searchParams.set('tab', tab);
+    window.history.replaceState({}, '', url);
+  };
+
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'n' || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      event.preventDefault(); openCreateModal();
+    };
+    document.addEventListener('keydown', onShortcut);
+    return () => document.removeEventListener('keydown', onShortcut);
+  }, [openCreateModal]);
+
 
   return (
     <div className="space-y-6 pb-8">
@@ -158,37 +173,38 @@ export const Recurrences: React.FC = () => {
             Recurrence Management
           </h1>
           <p className="text-xs text-slate-400 sm:text-sm">
-            Backend-owned recurring task rules and generated occurrence history.
+            Tasks that repeat automatically.
           </p>
         </div>
 
+        <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={isGenerating} onClick={async () => {
+          setIsGenerating(true); setManualRunMessage('');
+          try { const result = await recurrencesApi.generateDue(); setManualRunMessage(`Generated ${result.generated} task${result.generated === 1 ? '' : 's'}.`); await fetchRecurrences(); }
+          catch { setManualRunMessage('Could not run due recurrences. Try again.'); }
+          finally { setIsGenerating(false); }
+        }} className="rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-violet-400 disabled:opacity-50">{isGenerating ? 'Generating…' : 'Generate due now'}</button>
         <button
           type="button"
           onClick={openCreateModal}
-          disabled={createDisabled}
-          title={createDisabledReason}
+          title="New Recurrence (N)"
+          aria-label="New recurrence, keyboard shortcut N"
           className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-violet-600/25 transition hover:bg-violet-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
         >
           <Plus className="h-4 w-4" />
           <span>New Recurrence</span>
         </button>
-      </div>
-
-      <div className="rounded-2xl border border-slate-800/80 bg-slate-900/30 p-4">
-        <div className="flex items-start gap-3">
-          <CalendarClock className="mt-0.5 h-4 w-4 shrink-0 text-violet-400" />
-          <div>
-            <p className="text-xs font-semibold text-slate-200">
-              The backend recurrence worker runs hourly
-            </p>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              This page shows confirmed rules and generated occurrences only. It
-              does not predict or create future tasks. Deactivating a rule stops
-              future generation but preserves the task and all history.
-            </p>
-          </div>
         </div>
       </div>
+      {manualRunMessage && <p role="status" aria-live="polite" className="text-xs text-emerald-300">{manualRunMessage}</p>}
+
+      {showWorkerInfo && <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/30 p-4">
+        <div className="flex items-start gap-3">
+          <CalendarClock className="mt-0.5 h-4 w-4 shrink-0 text-violet-400" />
+          <p className="text-xs text-slate-300">Rules generate tasks hourly. Deactivating a rule stops future tasks but keeps history.</p>
+        </div>
+        <button type="button" aria-label="Dismiss recurrence worker information" onClick={() => { localStorage.setItem('asta.recurrences.workerInfoDismissed', 'true'); setShowWorkerInfo(false); }} className="rounded-lg p-1 text-slate-300 hover:bg-slate-800"><X className="h-4 w-4" /></button>
+      </div>}
 
       {error && (
         <div
@@ -246,7 +262,7 @@ export const Recurrences: React.FC = () => {
         </div>
       )}
 
-      <div className="grid grid-cols-3 gap-3">
+      {rules.length > 0 && <div className="grid grid-cols-3 gap-3">
         <div className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4">
           <p className="text-xs font-medium text-slate-400">Rules</p>
           <p className="mt-2 text-2xl font-bold text-white">{rules.length}</p>
@@ -259,14 +275,27 @@ export const Recurrences: React.FC = () => {
           <p className="text-xs font-medium text-slate-400">Inactive</p>
           <p className="mt-2 text-2xl font-bold text-white">{inactiveCount}</p>
         </div>
-      </div>
+      </div>}
 
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800 pb-3">
+      <div role="tablist" aria-label="Recurrence status" className="flex flex-wrap items-center gap-1.5 border-b border-slate-800 pb-3">
         {(['all', 'active', 'inactive'] as const).map((tab) => (
           <button
             key={tab}
             type="button"
-            onClick={() => setActiveTab(tab)}
+            role="tab"
+            aria-selected={activeTab === tab}
+            aria-controls="recurrence-rule-list"
+            id={`recurrence-tab-${tab}`}
+            onClick={() => changeTab(tab)}
+            onKeyDown={(event) => {
+              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+              event.preventDefault();
+              const tabs: RecurrenceTab[] = ['all', 'active', 'inactive'];
+              const current = tabs.indexOf(tab);
+              const next = tabs[(current + (event.key === 'ArrowRight' ? 1 : 2)) % tabs.length];
+              changeTab(next);
+              document.getElementById(`recurrence-tab-${next}`)?.focus();
+            }}
             className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold capitalize transition ${
               activeTab === tab
                 ? 'border border-violet-500/30 bg-violet-500/15 text-violet-200'
@@ -278,7 +307,7 @@ export const Recurrences: React.FC = () => {
         ))}
       </div>
 
-      <div className="space-y-3" aria-busy={isLoading}>
+      <div id="recurrence-rule-list" role="tabpanel" aria-labelledby={`recurrence-tab-${activeTab}`} className="space-y-3" aria-busy={isLoading}>
         {isLoading && rules.length === 0 ? (
           <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-800/80 bg-slate-900/30 p-12 text-xs text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin text-violet-400" />
@@ -290,31 +319,27 @@ export const Recurrences: React.FC = () => {
               <Repeat className="mx-auto h-12 w-12 text-slate-600" />
               <p className="mt-3 text-sm font-semibold text-slate-300">
                 {rules.length === 0
-                  ? 'No recurrence rules yet'
-                  : 'No rules in this view'}
+                  ? 'No recurrence rules yet. Create one to repeat tasks automatically.'
+                  : activeTab === 'active' ? 'No active rules' : activeTab === 'inactive' ? 'No inactive rules' : 'No rules in this view'}
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 {rules.length === 0
-                  ? 'Create a rule for an open task that has a due date.'
+                  ? 'Start with a blank rule or choose a template.'
                   : 'Switch tabs to see the other recurrence rules.'}
               </p>
               {rules.length === 0 && (
                 <button
                   type="button"
                   onClick={openCreateModal}
-                  disabled={createDisabled}
-                  title={createDisabledReason}
                   className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Create Recurrence</span>
                 </button>
               )}
-              {createDisabled && rules.length === 0 && (
-                <p className="mt-2 text-[11px] text-amber-300/80">
-                  {createDisabledReason}
-                </p>
-              )}
+              {rules.length === 0 && <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {['Daily standup', 'Weekly review', 'Monthly bill', 'Study block'].map((preset) => <button key={preset} type="button" onClick={openCreateModal} className="rounded-full border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-violet-400">{preset}</button>)}
+              </div>}
             </div>
           )
         ) : (
@@ -341,7 +366,7 @@ export const Recurrences: React.FC = () => {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="truncate text-sm font-bold text-slate-100">
-                          {task.title}
+                          {rule.title || task.title}
                         </h2>
                         <span
                           className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${

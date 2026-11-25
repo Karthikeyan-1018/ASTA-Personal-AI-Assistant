@@ -81,8 +81,7 @@ function readableError(error: unknown, fallback: string): string {
 
 function formatClock(value?: string): string {
   const date = value ? new Date(value) : new Date();
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
 }
 
 function mapBackendMessage(message: MessageResponse): ConversationMessage {
@@ -574,7 +573,11 @@ export const useChatStore = create<ChatStoreState>((set, get) => {
           return { ok: false, conversationId, error: message };
         }
 
-        const timestamp = formatClock();
+        const currentTitle = target.title.trim().toLowerCase();
+        const shouldAutoTitle =
+          !target.messages.some((message) => message.role === 'user') &&
+          (['hello.', 'hello', 'new conversation', 'what do you think?', 'ok', 'okay', 'even much faster'].includes(currentTitle) || currentTitle.split(/\s+/).length <= 2);
+        const timestamp = new Date().toISOString();
         const userMessage: ConversationMessage = {
           id: nextLocalMessageId('user'),
           role: 'user',
@@ -755,6 +758,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => {
                   })
                 ),
               }));
+
             },
 
             onDone: (data: SSEDoneData) => {
@@ -790,6 +794,25 @@ export const useChatStore = create<ChatStoreState>((set, get) => {
                   })
                 ),
               }));
+
+              if (shouldAutoTitle && streamedContent.trim()) {
+                const title = `${trimmed} ${streamedContent}`.replace(/\s+/g, ' ').trim()
+                  .split(' ').slice(0, 5).join(' ').replace(/[.,!?;:]+$/, '');
+                const idForTitle = conversationId;
+                set((state) => ({
+                  conversations: state.conversations.map((conversation) =>
+                    conversation.id === idForTitle ? { ...conversation, title } : conversation
+                  ),
+                }));
+                if (idForTitle) {
+                  const backendId = toBackendId(idForTitle);
+                  if (backendId !== null) {
+                    void conversationsApi.updateTitle(backendId, title).catch(() => {
+                      // Keep the generated title visible when this backend lacks title persistence.
+                    });
+                  }
+                }
+              }
 
               if (!content) {
                 set({ streamError: 'The assistant returned an empty response.' });

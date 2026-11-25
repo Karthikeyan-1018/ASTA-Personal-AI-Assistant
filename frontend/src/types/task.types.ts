@@ -28,12 +28,13 @@ export interface TaskItem {
   dueDate?: string; // YYYY-MM-DD
   dueTime?: string; // HH:MM[:SS]
   createdAt: string;
+  updatedAt: string;
   completedAt?: string;
   tags?: string[];
 }
 
 export interface TaskFilterOptions {
-  status: 'all' | TaskStatus;
+  status: 'all' | 'archived' | TaskStatus;
   priority: 'all' | TaskPriority;
   category: 'all' | TaskCategory;
   search: string;

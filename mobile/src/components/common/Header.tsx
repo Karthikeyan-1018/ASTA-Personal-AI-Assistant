@@ -24,6 +24,7 @@ export const Header: React.FC<HeaderProps> = ({ onSyncPress }) => {
 
   const isConnected = syncStatus.isOnline;
   const isPending = syncStatus.pendingCount > 0;
+  const hasFailures = syncStatus.failedCount > 0;
 
   const handleSyncClick = () => {
     if (onSyncPress) onSyncPress();
@@ -47,13 +48,17 @@ export const Header: React.FC<HeaderProps> = ({ onSyncPress }) => {
         {/* Sync Status Pill */}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Sync status: ${syncStatus.statusMessage}. Tap to sync.`}
+          accessibilityLabel={`Sync status: ${syncStatus.statusMessage}. Tap to view sync details.`}
           onPress={handleSyncClick}
           hitSlop={8}
           style={({ pressed }) => [
             styles.syncPill,
             {
-              backgroundColor: isPending
+              backgroundColor: hasFailures
+                ? colors.isDark
+                  ? 'rgba(239, 68, 68, 0.16)'
+                  : '#FEE2E2'
+                : isPending
                 ? colors.isDark
                   ? 'rgba(245, 158, 11, 0.15)'
                   : '#FEF3C7'
@@ -73,7 +78,9 @@ export const Header: React.FC<HeaderProps> = ({ onSyncPress }) => {
             style={[
               styles.statusDot,
               {
-                backgroundColor: isPending
+                backgroundColor: hasFailures
+                  ? colors.danger
+                  : isPending
                   ? colors.warning
                   : isConnected
                   ? colors.success
@@ -85,7 +92,9 @@ export const Header: React.FC<HeaderProps> = ({ onSyncPress }) => {
             style={[
               styles.syncPillText,
               {
-                color: isPending
+                color: hasFailures
+                  ? colors.danger
+                  : isPending
                   ? colors.warning
                   : isConnected
                   ? colors.success
@@ -95,6 +104,8 @@ export const Header: React.FC<HeaderProps> = ({ onSyncPress }) => {
           >
             {syncStatus.isSyncing
               ? 'Syncing…'
+              : hasFailures
+              ? `${syncStatus.failedCount} Failed`
               : isPending
               ? `${syncStatus.pendingCount} Waiting`
               : isConnected
@@ -145,11 +156,13 @@ export const Header: React.FC<HeaderProps> = ({ onSyncPress }) => {
 const styles = StyleSheet.create({
   headerContainer: {
     width: '100%',
+    alignSelf: 'stretch',
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 12,
   },
   logoRow: {
@@ -185,6 +198,8 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 12,
     gap: 6,
+    flexShrink: 0,
+    maxWidth: '58%',
   },
   statusDot: {
     width: 7,
@@ -195,6 +210,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.3,
+    flexShrink: 1,
   },
   greetingRow: {
     flexDirection: 'row',

@@ -500,30 +500,45 @@ export interface NotificationPreferenceResponse {
 // ==========================================
 // Recurrences
 // ==========================================
-export type BackendRecurrenceFrequency = 'daily' | 'weekly' | 'monthly';
+export type BackendRecurrenceFrequency = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
 
 export interface RecurrenceCreate {
+  title?: string;
+  notes?: string | null;
+  priority?: 'low' | 'medium' | 'high' | 'urgent';
   frequency: BackendRecurrenceFrequency;
   interval?: number; // 1..365
   weekdays?: number[] | null; // 0 = Monday .. 6 = Sunday, weekly only
   start_date?: string | null; // YYYY-MM-DD, defaults to the task due date
   end_date?: string | null; // YYYY-MM-DD
   timezone?: string | null;
+  anchor_time?: string | null;
+  end_after?: number | null;
+  reminder_offset_minutes?: number | null;
 }
 
 export interface RecurrenceUpdate {
+  title?: string | null;
+  notes?: string | null;
+  priority?: 'low' | 'medium' | 'high' | 'urgent' | null;
   frequency?: BackendRecurrenceFrequency | null;
   interval?: number | null;
   weekdays?: number[] | null;
   end_date?: string | null;
   timezone?: string | null;
   is_active?: boolean | null;
+  pause_until?: string | null;
+  end_after?: number | null;
+  reminder_offset_minutes?: number | null;
 }
 
 export interface RecurrenceResponse {
   id: number;
   user_id: number;
-  task_id: number;
+  task_id: number | null;
+  title?: string | null;
+  notes?: string | null;
+  priority: 'low' | 'medium' | 'high' | 'urgent';
   frequency: BackendRecurrenceFrequency;
   interval: number;
   weekdays: number[];
@@ -536,6 +551,10 @@ export interface RecurrenceResponse {
   next_generation_at: string | null;
   created_at: string;
   updated_at: string;
+  end_after?: number | null;
+  generated_count?: number;
+  pause_until?: string | null;
+  reminder_offset_minutes?: number | null;
 }
 
 export interface RecurrenceOccurrenceResponse {

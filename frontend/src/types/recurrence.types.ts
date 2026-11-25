@@ -11,7 +11,10 @@ export type RecurrenceFrequency = BackendRecurrenceFrequency;
 
 export interface RecurrenceRule {
   id: number;
-  taskId: number;
+  taskId: number | null;
+  title: string | null;
+  notes?: string | null;
+  priority?: 'low' | 'medium' | 'high' | 'urgent';
   frequency: RecurrenceFrequency;
   interval: number;
   weekdays: number[];

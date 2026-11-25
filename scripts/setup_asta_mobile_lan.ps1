@@ -22,26 +22,37 @@ switch ($profile.NetworkCategory.ToString()) {
         Write-Host 'Wi-Fi is DomainAuthenticated; leaving its profile unchanged and scoping the rule to Domain + LocalSubnet.'
     }
     'Public' {
-        try {
-            Set-NetConnectionProfile -InterfaceAlias 'Wi-Fi' -NetworkCategory Private -ErrorAction Stop
-        } catch {
-            throw "Windows policy prevented changing this Wi-Fi to Private. Ask your administrator to allow a TCP 8443 inbound rule for the current Wi-Fi profile, restricted to LocalSubnet. Details: $($_.Exception.Message)"
-        }
-        $profile = Get-NetConnectionProfile -InterfaceAlias 'Wi-Fi' -ErrorAction Stop
-        if ($profile.NetworkCategory -ne 'Private') { throw 'Wi-Fi profile did not change to Private; no firewall rule was created.' }
-        $firewallProfile = 'Private'
+        # Some PCs enforce Public through Group Policy. Keep that policy intact;
+        # the inbound exception is limited to the explicitly trusted SSID,
+        # TCP 8443, and LocalSubnet, and the server rechecks that SSID at launch.
+        $firewallProfile = 'Public'
+        Write-Host "Wi-Fi remains Public by Windows policy. Restricting ASTA access to '$TrustedWifiName' and LocalSubnet only."
     }
     default { throw "Unsupported Wi-Fi category '$($profile.NetworkCategory)'; no firewall rule was created." }
 }
 
-$ruleName = 'ASTA Mobile Sync HTTPS (Private LAN)'
+$ruleName = 'ASTA Mobile Sync HTTPS (Trusted LAN)'
+$legacyRuleName = 'ASTA Mobile Sync HTTPS (Private LAN)'
+$legacyRule = Get-NetFirewallRule -DisplayName $legacyRuleName -ErrorAction SilentlyContinue
 $rule = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
+if (-not $rule -and $legacyRule) {
+    $rule = $legacyRule | Set-NetFirewallRule -NewDisplayName $ruleName -PassThru -ErrorAction Stop
+}
 if ($rule) {
     Set-NetFirewallRule -DisplayName $ruleName -Enabled True -Profile $firewallProfile -ErrorAction Stop
+    Get-NetFirewallRule -DisplayName $ruleName | Get-NetFirewallPortFilter | Set-NetFirewallPortFilter -Protocol TCP -LocalPort 8443 -ErrorAction Stop
     Get-NetFirewallRule -DisplayName $ruleName | Get-NetFirewallAddressFilter | Set-NetFirewallAddressFilter -RemoteAddress LocalSubnet -ErrorAction Stop
 } else {
     New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -Profile $firewallProfile -RemoteAddress LocalSubnet -ErrorAction Stop | Out-Null
 }
 $verified = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction Stop
 if (-not $verified.Enabled -or $verified.Action -ne 'Allow') { throw 'Windows did not enable the ASTA HTTPS firewall rule.' }
-Write-Host "ASTA mobile sync firewall rule is enabled for $firewallProfile networks, limited to TCP 8443 from LocalSubnet."
+$portFilter = $verified | Get-NetFirewallPortFilter
+$addressFilter = $verified | Get-NetFirewallAddressFilter
+if ($portFilter.Protocol -ne 'TCP' -or [string]$portFilter.LocalPort -ne '8443') { throw 'ASTA firewall rule must allow only TCP 8443.' }
+if ($addressFilter.RemoteAddress -notcontains 'LocalSubnet') { throw 'ASTA firewall rule must be limited to LocalSubnet.' }
+$certDir = Join-Path $PSScriptRoot '..\certs'
+New-Item -ItemType Directory -Path $certDir -Force | Out-Null
+$trustedPath = Join-Path $certDir 'asta-mobile-trusted-wifi.txt'
+[System.IO.File]::WriteAllText($trustedPath, $TrustedWifiName, [System.Text.UTF8Encoding]::new($false))
+Write-Host "ASTA mobile sync firewall rule is enabled for $firewallProfile networks on TCP 8443 from LocalSubnet only."

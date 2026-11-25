@@ -10,6 +10,7 @@ export type ActiveModal =
   | { type: 'notes' }
   | { type: 'analytics' }
   | { type: 'reminders' }
+  | { type: 'sync_status' }
   | { type: 'settings' };
 
 interface NavigationContextType {

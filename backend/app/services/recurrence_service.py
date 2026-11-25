@@ -178,6 +178,14 @@ def _matches_date(
             + (candidate.month - rule.start_date.month)
         )
 
+    if frequency == RecurrenceFrequency.YEARLY:
+        return ((candidate.year - rule.start_date.year) % rule.interval == 0
+                and candidate.month == rule.start_date.month
+                and candidate.day == rule.start_date.day)
+
+    if frequency == RecurrenceFrequency.CUSTOM:
+        return (candidate - rule.start_date).days % rule.interval == 0
+
         return (
             month_index >= 0
             and month_index % rule.interval == 0
@@ -306,6 +314,9 @@ class RecurrenceService:
         rule = TaskRecurrence(
             user_id=user_id,
             task_id=task.id,
+            title=task.title,
+            notes=task.description,
+            priority=task.priority,
             frequency=normalised_frequency,
             interval=normalised_interval,
             weekdays=stored_weekdays,
@@ -353,6 +364,49 @@ class RecurrenceService:
             )
             raise
 
+        return rule
+
+    async def create_standalone(
+        self, session: AsyncSession, user_id: int, values: dict[str, Any],
+        now: datetime | None = None,
+    ) -> TaskRecurrence:
+        """Create an independent task template; no existing task is required."""
+        title = str(values.get("title") or "").strip()
+        if not title:
+            raise RecurrenceValidationError("title is required for a standalone recurrence.")
+        frequency = _normalise_frequency(values.get("frequency"))
+        start = values.get("start_date") or (now or _utcnow()).date()
+        end = values.get("end_date")
+        if end is not None and end < start:
+            raise RecurrenceValidationError("end_date cannot be before start_date.")
+        days = _normalise_weekdays(values.get("weekdays"))
+        if frequency != RecurrenceFrequency.WEEKLY and days:
+            raise RecurrenceValidationError("weekdays can only be supplied for weekly recurrence.")
+        if frequency == RecurrenceFrequency.WEEKLY and not days:
+            days = [start.weekday()]
+        interval = _normalise_interval(values.get("interval", 1))
+        zone = _normalise_timezone(values.get("timezone"), "UTC")
+        current = (now or _utcnow()).astimezone(UTC)
+        local_start = current.astimezone(resolve_timezone(zone)) + timedelta(hours=1)
+        default_anchor = local_start.replace(minute=0, second=0, microsecond=0).time()
+        rule = TaskRecurrence(
+            user_id=user_id, task_id=None, title=title,
+            notes=values.get("notes"), priority=values.get("priority", TaskPriority.MEDIUM),
+            frequency=frequency, interval=interval,
+            weekdays=_serialise_weekdays(days) if days else None,
+            start_date=start, end_date=end, timezone=zone,
+            anchor_time=values.get("anchor_time") or default_anchor,
+            end_after=values.get("end_after"), generated_count=0,
+            reminder_offset_minutes=values.get("reminder_offset_minutes"),
+            is_active=True, last_generated_date=None, next_generation_at=current,
+        )
+        session.add(rule)
+        try:
+            await session.commit()
+            await session.refresh(rule)
+        except Exception:
+            await session.rollback()
+            raise
         return rule
 
     async def get_recurrence(
@@ -442,6 +496,8 @@ class RecurrenceService:
         """Partially update an owned recurrence rule."""
 
         allowed = {
+            "title", "notes", "priority", "start_date", "anchor_time",
+            "end_after", "pause_until", "reminder_offset_minutes",
             "frequency",
             "interval",
             "weekdays",
@@ -466,6 +522,14 @@ class RecurrenceService:
         )
 
         current = (now or _utcnow()).astimezone(UTC)
+
+        for key in ("title", "notes", "priority", "start_date", "anchor_time",
+                    "end_after", "pause_until", "reminder_offset_minutes"):
+            if key in changes:
+                value = changes[key]
+                if key == "title" and (value is None or not str(value).strip()):
+                    raise RecurrenceValidationError("title cannot be blank.")
+                setattr(rule, key, value)
 
         if "frequency" in changes:
             rule.frequency = _normalise_frequency(changes["frequency"])
@@ -627,9 +691,15 @@ class RecurrenceService:
         if not rule.is_active:
             return []
 
-        template = await session.get(Task, rule.task_id)
+        if rule.end_after is not None and (rule.generated_count or 0) >= rule.end_after:
+            rule.is_active = False
+            rule.next_generation_at = None
+            await session.commit()
+            return []
 
-        if template is None:
+        template = await session.get(Task, rule.task_id) if rule.task_id else None
+
+        if rule.task_id is not None and template is None:
             rule.is_active = False
             rule.next_generation_at = None
             rule.last_error = "template task no longer exists"
@@ -643,7 +713,12 @@ class RecurrenceService:
 
         zone = resolve_timezone(rule.timezone)
         local_today = current.astimezone(zone).date()
-        until = local_today + timedelta(days=days)
+        # Worker runs may be hourly, but task instances should appear only once
+        # their scheduled wall-clock time arrives in the rule's timezone.
+        until = local_today
+        local_now = current.astimezone(zone)
+        if rule.anchor_time is not None and rule.anchor_time > local_now.timetz().replace(tzinfo=None):
+            until -= timedelta(days=1)
 
         if rule.end_date is not None and until > rule.end_date:
             until = rule.end_date
@@ -670,6 +745,10 @@ class RecurrenceService:
             if active_rule is None:
                 break
 
+            if (active_rule.end_after is not None
+                    and (active_rule.generated_count or 0) >= active_rule.end_after):
+                break
+
             existing = await session.scalar(
                 select(TaskRecurrenceOccurrence.id).where(
                     TaskRecurrenceOccurrence.recurrence_id
@@ -688,10 +767,10 @@ class RecurrenceService:
                 task = await task_service.create_task_in_session(
                     session=session,
                     user_id=active_rule.user_id,
-                    title=template.title,
-                    description=template.description,
-                    category=template.category,
-                    priority=template.priority,
+                    title=active_rule.title or (template.title if template else "Recurring task"),
+                    description=active_rule.notes if active_rule.notes is not None else (template.description if template else None),
+                    category=template.category if template else TaskCategory.OTHER,
+                    priority=active_rule.priority or (template.priority if template else TaskPriority.MEDIUM),
                     status=TaskStatus.PENDING,
                     due_date=occurrence_date,
                     due_time=active_rule.anchor_time,
@@ -709,6 +788,7 @@ class RecurrenceService:
                 )
 
                 active_rule.last_generated_date = occurrence_date
+                active_rule.generated_count = (active_rule.generated_count or 0) + 1
                 await session.commit()
                 generated.append(task)
 
@@ -762,6 +842,11 @@ class RecurrenceService:
         template_exists: bool,
     ) -> None:
         if not template_exists:
+            rule.is_active = False
+            rule.next_generation_at = None
+            return
+
+        if rule.end_after is not None and (rule.generated_count or 0) >= rule.end_after:
             rule.is_active = False
             rule.next_generation_at = None
             return

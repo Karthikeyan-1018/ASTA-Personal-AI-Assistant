@@ -8,6 +8,7 @@ import {
   mapBackendTaskStatus,
   toBackendTaskStatus,
 } from '../utils/taskStatus';
+import { useSystemStore } from './system.store';
 
 function mapBackendCategory(cat: BackendTaskCategory): TaskCategory {
   switch (cat) {
@@ -68,11 +69,18 @@ function mapBackendTaskToItem(t: TaskResponse): TaskItem {
     dueDate: t.due_date || undefined,
     dueTime: t.due_time || undefined,
     createdAt: t.created_at,
+    updatedAt: t.updated_at,
     completedAt: t.completed_at || undefined,
   };
 }
 
 function getErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null && 'response' in err) {
+    const response = (err as { response?: { data?: { detail?: unknown } } }).response;
+    if (typeof response?.data?.detail === 'string' && response.data.detail.trim()) {
+      return response.data.detail.trim();
+    }
+  }
   if (err instanceof Error && err.message) return err.message;
   if (typeof err === 'string' && err) return err;
   return fallback;
@@ -96,6 +104,9 @@ function cancellationBlockReason(task: TaskItem): string {
 
 interface TaskStoreState {
   tasks: TaskItem[];
+  completedTotal: number;
+  isLoadingMoreCompleted: boolean;
+  archivedTaskIds: string[];
   filter: TaskFilterOptions;
   isLoading: boolean;
   error: string | null;
@@ -104,14 +115,23 @@ interface TaskStoreState {
   /** Incremented on each confirmed mutation so stale list fetches are ignored. */
   revision: number;
   fetchTasks: () => Promise<void>;
+  loadMoreCompleted: () => Promise<void>;
   setFilter: (partial: Partial<TaskFilterOptions>) => void;
   resetFilter: () => void;
-  addTask: (task: Omit<TaskItem, 'id' | 'createdAt' | 'completed'>) => Promise<void>;
-  updateTask: (id: string, updates: Partial<TaskItem>) => Promise<void>;
+  addTask: (task: Omit<TaskItem, 'id' | 'createdAt' | 'updatedAt' | 'completed'>) => Promise<void>;
+  updateTask: (
+    id: string,
+    updates: Partial<Omit<TaskItem, 'dueDate' | 'dueTime'>> & {
+      dueDate?: string | null;
+      dueTime?: string | null;
+    },
+  ) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
   toggleTaskCompleted: (id: string) => Promise<void>;
   cancelTask: (id: string) => Promise<boolean>;
-  clearCompleted: () => void;
+  archiveCompleted: (ids?: string[]) => string[];
+  restoreArchived: (ids: string[]) => void;
+  clearError: () => void;
 }
 
 export const useTaskStore = create<TaskStoreState>((set, get) => {
@@ -135,6 +155,12 @@ export const useTaskStore = create<TaskStoreState>((set, get) => {
 
   return {
     tasks: [],
+    completedTotal: 0,
+    isLoadingMoreCompleted: false,
+    archivedTaskIds: (() => {
+      try { return JSON.parse(localStorage.getItem('asta-archived-task-ids') || '[]') as string[]; }
+      catch { return []; }
+    })(),
     filter: {
       status: 'all',
       priority: 'all',
@@ -150,10 +176,26 @@ export const useTaskStore = create<TaskStoreState>((set, get) => {
       const requestRevision = get().revision;
       set({ isLoading: true, error: null });
       try {
-        const res = await tasksApi.list({ limit: 100 });
-        const mapped = Array.isArray(res?.tasks)
-          ? res.tasks.map(mapBackendTaskToItem)
-          : [];
+        const fetchAllStatus = async (status: string) => {
+          const result: TaskResponse[] = [];
+          let offset = 0;
+          let total = 0;
+          do {
+            const page = await tasksApi.list({ limit: 100, offset, status });
+            result.push(...(Array.isArray(page?.tasks) ? page.tasks : []));
+            total = page?.total || 0;
+            offset += page?.limit || 100;
+          } while (offset < total);
+          return result;
+        };
+        const [pending, inProgress, cancelled, completedPage] = await Promise.all([
+          fetchAllStatus('pending'),
+          fetchAllStatus('in_progress'),
+          fetchAllStatus('cancelled'),
+          tasksApi.getCompleted(10, 0),
+        ]);
+        const mapped = [...pending, ...inProgress, ...cancelled, ...(completedPage?.tasks || [])]
+          .map(mapBackendTaskToItem);
         // A successful empty response is authoritative: clear any previously
         // displayed records instead of falling back to stale or mock data.
         set((state) => ({
@@ -161,9 +203,11 @@ export const useTaskStore = create<TaskStoreState>((set, get) => {
           // newer than this snapshot, so never overwrite it with stale data.
           tasks:
             state.revision === requestRevision ? mapped : state.tasks,
+          completedTotal: completedPage?.total || 0,
           isLoading: false,
           error: null,
         }));
+        useSystemStore.getState().markTaskFetchSuccessful();
       } catch (err: unknown) {
         // Keep the last confirmed task list intact when the request fails.
         set({
@@ -176,12 +220,30 @@ export const useTaskStore = create<TaskStoreState>((set, get) => {
       }
     },
 
+    loadMoreCompleted: async () => {
+      const state = get();
+      const currentCompleted = state.tasks.filter((task) => task.completed || task.status === 'completed').length;
+      if (state.isLoadingMoreCompleted || currentCompleted >= state.completedTotal) return;
+      set({ isLoadingMoreCompleted: true });
+      try {
+        const page = await tasksApi.getCompleted(10, currentCompleted);
+        const mapped = (page?.tasks || []).map(mapBackendTaskToItem);
+        set((current) => ({
+          tasks: [...current.tasks, ...mapped.filter((task) => !current.tasks.some((existing) => existing.id === task.id))],
+          completedTotal: page?.total ?? current.completedTotal,
+          isLoadingMoreCompleted: false,
+        }));
+      } catch (err: unknown) {
+        set({ isLoadingMoreCompleted: false, error: getErrorMessage(err, 'Could not load older completed tasks.') });
+      }
+    },
+
     setFilter: (partial) =>
       set((state) => ({ filter: { ...state.filter, ...partial } })),
 
     resetFilter: () =>
       set({
-        filter: { status: 'all', priority: 'all', category: 'all', search: '' },
+      filter: { status: 'all', priority: 'all', category: 'all', search: '' },
       }),
 
     addTask: async (taskData) => {
@@ -199,6 +261,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => {
         ...taskData,
         id: tempId,
         createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
         completed: taskData.status === 'completed',
       };
 
@@ -213,6 +276,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => {
           priority: mapFrontendPriority(taskData.priority),
           status: backendStatus,
           due_date: taskData.dueDate || null,
+          due_time: taskData.dueDate ? taskData.dueTime || null : null,
         });
 
         set((state) => ({
@@ -278,7 +342,12 @@ export const useTaskStore = create<TaskStoreState>((set, get) => {
       set((state) => ({
         tasks: state.tasks.map((task) => {
           if (task.id !== id) return task;
-          const updated = { ...task, ...updates };
+          const updated = {
+            ...task,
+            ...updates,
+            dueDate: updates.dueDate === null ? undefined : updates.dueDate,
+            dueTime: updates.dueTime === null ? undefined : updates.dueTime,
+          };
           if (updates.completed !== undefined) {
             updated.status = updates.completed ? 'completed' : 'pending';
             updated.completedAt = updates.completed
@@ -301,6 +370,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => {
           priority: updates.priority ? mapFrontendPriority(updates.priority) : undefined,
           status: backendStatus,
           due_date: updates.dueDate,
+          due_time: updates.dueDate === null ? null : updates.dueTime,
         });
 
         set((state) => ({
@@ -415,6 +485,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => {
           tasks: state.tasks.map((task) =>
             task.id === id ? mapBackendTaskToItem(saved) : task
           ),
+          completedTotal: Math.max(0, state.completedTotal + (nextCompleted ? 1 : -1)),
           error: null,
           revision: state.revision + 1,
         }));
@@ -491,10 +562,22 @@ export const useTaskStore = create<TaskStoreState>((set, get) => {
       }
     },
 
-    clearCompleted: () =>
-      set((state) => ({
-        tasks: state.tasks.filter((task) => !task.completed),
-      })),
+    archiveCompleted: (requestedIds) => {
+      const completedIds = requestedIds || get().tasks
+        .filter((task) => task.completed || task.status === 'completed')
+        .map((task) => task.id);
+      const nextIds = Array.from(new Set([...get().archivedTaskIds, ...completedIds]));
+      try { localStorage.setItem('asta-archived-task-ids', JSON.stringify(nextIds)); } catch { /* persistence may be disabled */ }
+      set({ archivedTaskIds: nextIds });
+      return completedIds;
+    },
+    restoreArchived: (ids) => {
+      const restored = new Set(ids);
+      const nextIds = get().archivedTaskIds.filter((id) => !restored.has(id));
+      try { localStorage.setItem('asta-archived-task-ids', JSON.stringify(nextIds)); } catch { /* persistence may be disabled */ }
+      set({ archivedTaskIds: nextIds });
+    },
+    clearError: () => set({ error: null }),
   };
 });
 

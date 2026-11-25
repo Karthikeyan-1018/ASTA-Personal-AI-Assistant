@@ -78,6 +78,7 @@ class RecurrenceWorker:
     async def run_once(self, now: datetime | None = None) -> dict[str, int]:
         current = (now or utcnow()).astimezone(UTC)
         stats = {
+            "resumed": 0,
             "recovered": 0,
             "claimed": 0,
             "generated": 0,
@@ -85,6 +86,7 @@ class RecurrenceWorker:
             "skipped": 0,
         }
 
+        stats["resumed"] = await self.resume_expired_pauses(current)
         stats["recovered"] = await self.recover_stale_claims(current)
 
         claimed = await self.claim_batch(current)
@@ -100,6 +102,27 @@ class RecurrenceWorker:
                 stats[outcome] += 1
 
         return stats
+
+    async def resume_expired_pauses(self, now: datetime | None = None) -> int:
+        """Automatically reactivate rules whose scheduled pause has ended."""
+        current = (now or utcnow()).astimezone(UTC)
+        async with self.session_factory() as session:
+            result = await session.execute(
+                update(TaskRecurrence)
+                .where(
+                    TaskRecurrence.is_active.is_(False),
+                    TaskRecurrence.pause_until.is_not(None),
+                    TaskRecurrence.pause_until <= current,
+                )
+                .values(
+                    is_active=True,
+                    pause_until=None,
+                    next_generation_at=current,
+                    updated_at=current,
+                )
+            )
+            await session.commit()
+            return result.rowcount or 0
 
     async def recover_stale_claims(
         self,
@@ -152,6 +175,8 @@ class RecurrenceWorker:
                 select(TaskRecurrence.id)
                 .where(
                     TaskRecurrence.is_active.is_(True),
+                    (TaskRecurrence.pause_until.is_(None)
+                     | (TaskRecurrence.pause_until <= current)),
                     (
                         TaskRecurrence.next_generation_at.is_(None)
                         | (TaskRecurrence.next_generation_at <= current)

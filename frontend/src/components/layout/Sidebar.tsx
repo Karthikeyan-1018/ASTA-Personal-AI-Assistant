@@ -10,11 +10,9 @@ import {
   Timer,
   Activity,
   Settings,
-  ChevronLeft,
   ChevronRight,
-  Plus,
   Sparkles,
-  ShieldCheck,
+  X,
 } from 'lucide-react';
 import { useTaskStore } from '../../stores/task.store';
 import { useReminderStore } from '../../stores/reminder.store';
@@ -23,8 +21,6 @@ import { useBackgroundTaskStore } from '../../stores/backgroundTask.store';
 import { isLiveReminder } from '../../types/reminder.types';
 import { isCancellableBackgroundTaskStatus } from '../../utils/backgroundTask';
 import { useMemoryStore } from '../../stores/memory.store';
-import { useAuthStore } from '../../stores/auth.store';
-import { useChatStore } from '../../stores/chat.store';
 
 export type NavSectionId =
   | 'home'
@@ -60,10 +56,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const recurrenceRules = useRecurrenceStore((s) => s.rules);
   const backgroundTasks = useBackgroundTaskStore((s) => s.tasks);
   const memories = useMemoryStore((s) => s.memories);
-  const user = useAuthStore((s) => s.user);
-  const createNewConversation = useChatStore((s) => s.createNewConversation);
 
-  const pendingTasksCount = tasks.filter((t) => !t.completed).length;
+  const pendingTasksCount = tasks.filter((task) => task.status === 'pending').length;
   const activeRemindersCount = reminders.filter((r) => isLiveReminder(r.status)).length;
   const activeRecurrenceCount = recurrenceRules.filter((r) => r.isActive).length;
   const activeBackgroundTaskCount = backgroundTasks.filter((task) =>
@@ -113,9 +107,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const handleNewChat = () => {
-    void createNewConversation();
     onSelectSection('chat');
     if (mobileOpen) onCloseMobile();
+    window.setTimeout(() => window.dispatchEvent(new Event('asta:focus-chat-input')), 0);
   };
 
   const handleNavClick = (id: NavSectionId) => {
@@ -127,17 +121,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {/* Mobile backdrop overlay */}
       {mobileOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden"
+        <button
+          type="button"
+          className="fixed inset-0 z-40 cursor-default bg-black/50"
           onClick={onCloseMobile}
+          aria-label="Close navigation"
         />
       )}
 
       {/* Sidebar container */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-slate-800/80 bg-slate-950/95 backdrop-blur-xl transition-all duration-300 lg:static ${
-          collapsed ? 'w-18' : 'w-64'
-        } ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+        id="asta-main-navigation"
+        role="dialog"
+        aria-modal={mobileOpen}
+        aria-label="Main navigation"
+        aria-hidden={!mobileOpen}
+        inert={!mobileOpen}
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-800/80 bg-slate-950 shadow-2xl shadow-black/50 transition-transform duration-200 ease-out motion-reduce:transition-none ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
         {/* App Branding / Logo Header */}
         <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-800/80 px-4">
@@ -168,12 +168,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {!collapsed && (
             <button
               type="button"
-              onClick={onToggleCollapse}
-              className="hidden rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 lg:flex"
-              title="Collapse sidebar"
-              aria-label="Collapse sidebar"
+              onClick={onCloseMobile}
+              className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+              title="Close navigation"
+              aria-label="Close navigation"
             >
-              <ChevronLeft className="h-4 w-4" />
+              <X className="h-4 w-4" />
             </button>
           )}
         </div>
@@ -186,11 +186,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className={`group relative flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 font-medium text-white shadow-md shadow-indigo-600/25 transition-all hover:from-indigo-500 hover:to-violet-500 hover:shadow-indigo-600/40 active:scale-[0.98] ${
               collapsed ? 'h-11 px-0' : 'h-11 px-4 text-sm'
             }`}
-            title="Start new conversation"
-            aria-label="Start new conversation"
+            title="Go to chat and focus the message input"
+            aria-label="Go to chat and focus the message input"
           >
-            <Plus className="h-4 w-4 shrink-0 transition-transform group-hover:rotate-90" />
-            {!collapsed && <span>New Chat</span>}
+            <MessageSquare className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>Chat</span>}
           </button>
         </div>
 
@@ -207,9 +207,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => handleNavClick(item.id)}
                 title={item.label}
                 aria-label={item.label}
-                className={`group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
+                className={`group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 ${
                   isActive
-                    ? 'border border-indigo-500/30 bg-indigo-500/15 text-indigo-300 shadow-sm shadow-indigo-500/10'
+                    ? 'border border-indigo-400/60 bg-indigo-500/20 text-indigo-200 shadow-inner shadow-indigo-500/10'
                     : 'text-slate-400 hover:border hover:border-slate-800 hover:bg-slate-900/80 hover:text-slate-200'
                 } ${collapsed ? 'justify-center px-0' : ''}`}
               >
@@ -263,33 +263,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <Settings className="h-5 w-5 shrink-0" />
             {!collapsed && <span className="flex-1 text-left">Settings</span>}
           </button>
-
-          {/* User Profile Card */}
-          <div
-            className={`flex items-center gap-3 rounded-xl border border-slate-800/60 bg-slate-900/40 p-2 ${
-              collapsed ? 'justify-center p-1.5' : ''
-            }`}
-          >
-            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white shadow-inner">
-              {user.name.charAt(0).toUpperCase()}
-              <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-slate-950 bg-emerald-400" />
-            </div>
-
-            {!collapsed && (
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between">
-                  <p className="truncate text-xs font-semibold text-slate-200">{user.name}</p>
-                  <span
-                    title="Tool sandbox policy is enforced by the backend"
-                    aria-label="Tool sandbox policy is enforced by the backend"
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5 text-indigo-400" />
-                  </span>
-                </div>
-                <p className="truncate text-[10px] text-slate-500">{user.role}</p>
-              </div>
-            )}
-          </div>
 
           {/* Expand button when collapsed */}
           {collapsed && (

@@ -27,6 +27,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     Time,
     UniqueConstraint,
     true,
@@ -46,6 +47,8 @@ class RecurrenceFrequency(str, enum.Enum):
     DAILY = "daily"
     WEEKLY = "weekly"
     MONTHLY = "monthly"
+    YEARLY = "yearly"
+    CUSTOM = "custom"
 
 
 def _enum_values(enum_cls):
@@ -74,12 +77,19 @@ class TaskRecurrence(Base):
         nullable=False,
     )
 
-    # Deleting the template ends its rule. Generated occurrences are separate
-    # tasks and remain untouched.
-    task_id: Mapped[int] = mapped_column(
+    # Optional source task. Rules created from scratch own their template data.
+    task_id: Mapped[int | None] = mapped_column(
         ForeignKey("tasks.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
     )
+
+    title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    priority: Mapped[str] = mapped_column(String(16), nullable=False, default="medium", server_default="medium")
+    end_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    generated_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    pause_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminder_offset_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     frequency: Mapped[RecurrenceFrequency] = mapped_column(
         _recurrence_enum(RecurrenceFrequency, "recurrence_frequency"),
@@ -169,10 +179,6 @@ class TaskRecurrence(Base):
         CheckConstraint(
             "interval >= 1",
             name="ck_task_recurrences_interval_positive",
-        ),
-        UniqueConstraint(
-            "task_id",
-            name="uq_task_recurrences_task",
         ),
         Index(
             "ix_task_recurrences_user_active",

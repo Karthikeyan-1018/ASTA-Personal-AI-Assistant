@@ -3,7 +3,7 @@
     "name": "Asta",
     "slug": "asta-mobile",
     "scheme": "asta",
-    "version": "1.0.2",
+    "version": "1.0.5",
     "icon": "./assets/asta-icon.png",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
@@ -21,7 +21,7 @@
     },
     "android": {
       "package": "com.asta.mobile",
-      "versionCode": 4,
+      "versionCode": 9,
       "adaptiveIcon": {
         "foregroundImage": "./assets/asta-icon.png",
         "backgroundColor": "#050B24"

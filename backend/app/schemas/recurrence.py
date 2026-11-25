@@ -13,6 +13,7 @@ from pydantic import (
 )
 
 from app.models.recurrence import RecurrenceFrequency
+from app.models.task import TaskPriority
 
 
 MAX_INTERVAL = 365
@@ -46,12 +47,18 @@ class RecurrenceCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    notes: str | None = Field(default=None, max_length=5000)
+    priority: TaskPriority = TaskPriority.MEDIUM
     frequency: RecurrenceFrequency
     interval: int = Field(default=1, ge=1, le=MAX_INTERVAL)
     weekdays: list[int] | None = None
     start_date: date | None = None
     end_date: date | None = None
     timezone: str | None = Field(default=None, max_length=64)
+    anchor_time: time | None = None
+    end_after: int | None = Field(default=None, ge=1, le=10000)
+    reminder_offset_minutes: int | None = Field(default=None, ge=0, le=525600)
 
     @field_validator("weekdays", mode="before")
     @classmethod
@@ -80,12 +87,18 @@ class RecurrenceUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    notes: str | None = Field(default=None, max_length=5000)
+    priority: TaskPriority | None = None
     frequency: RecurrenceFrequency | None = None
     interval: int | None = Field(default=None, ge=1, le=MAX_INTERVAL)
     weekdays: list[int] | None = None
     end_date: date | None = None
     timezone: str | None = Field(default=None, max_length=64)
     is_active: bool | None = None
+    pause_until: datetime | None = None
+    end_after: int | None = Field(default=None, ge=1, le=10000)
+    reminder_offset_minutes: int | None = Field(default=None, ge=0, le=525600)
 
     @field_validator("weekdays", mode="before")
     @classmethod
@@ -100,7 +113,10 @@ class RecurrenceResponse(BaseModel):
 
     id: int
     user_id: int
-    task_id: int
+    task_id: int | None
+    title: str | None = None
+    notes: str | None = None
+    priority: TaskPriority
     frequency: RecurrenceFrequency
     interval: int
     weekdays: list[int]
@@ -113,6 +129,10 @@ class RecurrenceResponse(BaseModel):
     next_generation_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    end_after: int | None = None
+    generated_count: int
+    pause_until: datetime | None = None
+    reminder_offset_minutes: int | None = None
 
     @field_validator("weekdays", mode="before")
     @classmethod

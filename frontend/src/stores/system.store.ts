@@ -37,6 +37,7 @@ interface SystemStoreState {
   isBackendConnected: boolean;
   error: string | null;
   lastSuccessfulAt: string | null;
+  markTaskFetchSuccessful: () => void;
   lastRefreshReason: RefreshReason | null;
   refreshIntervalMs: number;
   refresh: (options?: RefreshOptions) => Promise<boolean>;
@@ -80,6 +81,7 @@ export const useSystemStore = create<SystemStoreState>((set, get) => ({
   isBackendConnected: false,
   error: null,
   lastSuccessfulAt: null,
+  markTaskFetchSuccessful: () => set({ lastSuccessfulAt: new Date().toISOString() }),
   lastRefreshReason: null,
   refreshIntervalMs: SYSTEM_MONITOR_REFRESH_MS,
 

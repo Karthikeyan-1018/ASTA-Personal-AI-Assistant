@@ -11,6 +11,74 @@ It saves new tasks locally while the laptop is offline, then syncs when the
 backend is reachable. Setup and local-network requirements are documented in
 [`mobile/README.md`](mobile/README.md).
 
+## Architecture and ports
+
+ASTA runs as a local desktop application with an optional Android companion. The
+desktop app starts the UI and API on dedicated ports, while the phone connects to
+the laptop's HTTPS sync endpoint over the same trusted Wi-Fi network.
+
+```mermaid
+flowchart LR
+  subgraph Laptop[ASTA laptop]
+    Electron[ASTA Desktop / Electron]
+    UI[React + Vite UI\n18761]
+    API[FastAPI backend\n18762 desktop / 8000 dev]
+    DB[(PostgreSQL + pgvector\n5432)]
+    Ollama[Ollama local model API\n11434]
+    Sync[HTTPS LAN API\n8443]
+    Electron --> UI
+    UI --> API
+    API --> DB
+    API --> Ollama
+    Sync --> API
+  end
+  Phone[ASTA Mobile / Expo Android] --> PhoneDB[(On-device SQLite\noffline task queue)]
+  Phone <-->|Same trusted Wi-Fi, HTTPS| Sync
+  API -->|Optional hosted inference| Groq[Groq API]
+```
+
+### Port reference
+
+| Port | Service | When it is used |
+| --- | --- | --- |
+| `18761` | Desktop UI | ASTA Desktop's dedicated frontend port (development and packaged local UI). |
+| `18762` | Desktop API | FastAPI backend started by ASTA Desktop; bound to the laptop loopback interface. |
+| `8443` | Mobile sync HTTPS | Phone-to-laptop API on the trusted LAN. The desktop app starts it when the approved Wi-Fi is available. Windows Firewall limits it to TCP from `LocalSubnet`. |
+| `5173` | Vite frontend | Standard standalone frontend development port; the desktop app uses `18761` instead. |
+| `8000` | FastAPI | Standard standalone backend development port; the desktop app uses `18762` instead. |
+| `5432` | PostgreSQL | Database port (`DB_PORT` in `.env`; default `5432`). Keep the database local to the laptop. |
+| `11434` | Ollama | Local model API (`OLLAMA_BASE_URL` in `.env`; default `http://localhost:11434`). |
+
+The desktop ports `18761` and `18762` are chosen to avoid colliding with other
+projects using the usual Vite/API ports `5173` and `8000`. Only `8443` needs
+inbound LAN access for mobile sync. Do not expose it with router port forwarding
+or use it on public Wi-Fi.
+
+### Essential setup and daily use
+
+1. **Backend prerequisites:** install the Python dependencies, configure `.env`
+   from [`.env.example`](.env.example), and start PostgreSQL with the `pgvector`
+   extension available. Apply database migrations with:
+   `cd C:\Asta\backend; ..\venv\Scripts\python.exe -m alembic upgrade head`.
+2. **Desktop:** launch ASTA Desktop. For source mode, run `cd C:\Asta\desktop`
+   then `npm start`. The app starts its own UI/API on `18761`/`18762` and also
+   attempts to start mobile sync on `8443` when the approved Wi-Fi is connected.
+   See [`desktop/README.md`](desktop/README.md) for installer and tool setup.
+3. **Mobile:** install ASTA Mobile, connect the phone to the same trusted Wi-Fi,
+   configure the laptop HTTPS URL (`https://<laptop-ip>:8443`) and sign in. The
+   Android CA certificate and one-time firewall setup are required. Tasks created
+   offline stay in the phone's SQLite queue and sync when the laptop is awake and
+   ASTA is running. Notes and focus sessions are currently phone-only.
+4. **AI providers:** Ollama runs locally. A valid Groq API key in `.env` enables
+   hosted inference for eligible requests; private requests use local Ollama only.
+   Keep `.env`, database passwords, API keys, and the mobile CA private key out of
+   Git. The CA private key belongs in the ignored `certs` directory; only the CA
+   certificate is installed on Android.
+
+More detailed mobile network setup is in
+[`mobile/LAN_SYNC_SETUP.md`](mobile/LAN_SYNC_SETUP.md). Mobile sync behavior and
+current phone-only features are documented in [`mobile/README.md`](mobile/README.md).
+
 ## Current capabilities
 
 - Hybrid LLM routing: Groq first, Ollama fallback, with optional complexity-aware and cost-aware policies.

@@ -10,7 +10,11 @@ import {
   KeyboardAvoidingView,
   Platform,
   Alert,
+  Keyboard,
+  findNodeHandle,
+  GestureResponderEvent,
 } from 'react-native';
+import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useTheme } from '../../theme/themeContext';
 import { useTasks } from '../../hooks/useTasksContext';
 import { TaskCategory, TaskPriority } from '../../types/task';
@@ -36,6 +40,24 @@ const CATEGORIES: TaskCategory[] = [
   'other',
 ];
 
+type PickerMode = 'date' | 'time';
+
+const parseLocalDate = (value: string): Date => {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(year, month - 1, day, 12);
+};
+
+const parseLocalTime = (value?: string): Date => {
+  const now = new Date();
+  if (!value) return now;
+  const [hours, minutes] = value.split(':').map(Number);
+  now.setHours(hours, minutes, 0, 0);
+  return now;
+};
+
+const formatTime = (date: Date): string =>
+  `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+
 export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
   visible,
   onClose,
@@ -44,8 +66,16 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
 }) => {
   const { colors, borderRadius, spacing } = useTheme();
   const { addNewTask } = useTasks();
-
   const titleInputRef = useRef<any>(null);
+  const descriptionInputRef = useRef<any>(null);
+
+  const dismissKeyboardOutsideInputs = (event: GestureResponderEvent) => {
+    const target = Number(event.nativeEvent.target);
+    const inputTargets = [titleInputRef, descriptionInputRef]
+      .map((inputRef) => findNodeHandle(inputRef.current));
+    if (!inputTargets.includes(target)) Keyboard.dismiss();
+    return false;
+  };
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -58,6 +88,9 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
   const [dueDate, setDueDate] = useState(initialDate || formatLocalDate());
   const [dueTime, setDueTime] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [titleError, setTitleError] = useState(false);
+  const [pickerMode, setPickerMode] = useState<PickerMode | null>(null);
+  const [pickerValue, setPickerValue] = useState(new Date());
 
   useEffect(() => {
     if (visible) {
@@ -65,11 +98,9 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
       if (initialCategory && CATEGORIES.includes(initialCategory as TaskCategory)) {
         setCategory(initialCategory as TaskCategory);
       }
-      setTimeout(() => {
-        titleInputRef.current?.focus();
-      }, 150);
     } else {
       setTitle('');
+      setTitleError(false);
       setDescription('');
       setPriority('medium');
       setDueTime('');
@@ -83,7 +114,8 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
     const trimmedDueTime = dueTime.trim();
 
     if (!trimmedTitle) {
-      Alert.alert('Title required', 'Please enter a task name.');
+      setTitleError(true);
+      Keyboard.dismiss();
       return;
     }
 
@@ -134,6 +166,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
         due_date: trimmedDueDate || null,
         due_time: trimmedDueTime || null,
       });
+      Keyboard.dismiss();
       onClose();
     } catch (err: any) {
       Alert.alert('Could not save task', err?.message || 'Local storage error');
@@ -148,15 +181,42 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
     setDueDate(formatLocalDate(d));
   };
 
+  const openPicker = (mode: PickerMode) => {
+    Keyboard.dismiss();
+    const currentValue = mode === 'date' ? parseLocalDate(dueDate) : parseLocalTime(dueTime);
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value: currentValue,
+        mode,
+        display: mode === 'time' ? 'clock' : 'calendar',
+        is24Hour: true,
+        onChange: (event, selectedDate) => {
+          if (event.type !== 'set' || !selectedDate) return;
+          if (mode === 'date') setDueDate(formatLocalDate(selectedDate));
+          else setDueTime(formatTime(selectedDate));
+        },
+      });
+      return;
+    }
+    setPickerValue(currentValue);
+    setPickerMode(mode);
+  };
+
+  const applyQuickTime = (time: string) => {
+    Keyboard.dismiss();
+    setDueTime(time);
+  };
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.overlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <Pressable style={styles.backdrop} onPress={onClose} />
 
         <View
+          onStartShouldSetResponderCapture={dismissKeyboardOutsideInputs}
           style={[
             styles.sheetContainer,
             {
@@ -179,19 +239,19 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
               </Text>
             </View>
             <Pressable
-              onPress={onClose}
+              onPress={() => { Keyboard.dismiss(); onClose(); }}
               style={[styles.closeButton, { backgroundColor: colors.surfaceSubtle }]}
             >
               <Icon name="close" size={16} color={colors.textSecondary} />
             </Pressable>
           </View>
 
-          <ScrollView style={styles.formScroll} showsVerticalScrollIndicator={false}>
-            {/* Title Input - Auto Focused */}
+          {/* Keep the title visible while the options below scroll. */}
             <TextInput
               ref={titleInputRef}
               value={title}
-              onChangeText={setTitle}
+              onChangeText={(value) => { setTitle(value); setTitleError(false); }}
+              onBlur={() => { if (!title.trim()) setTitleError(true); }}
               maxLength={255}
               placeholder="What needs to be done?"
               placeholderTextColor={colors.textMuted}
@@ -204,9 +264,20 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
               ]}
               returnKeyType="next"
             />
+            {titleError && !title.trim() ? (
+              <Text style={[styles.inlineError, { color: colors.danger }]}>A task title is required.</Text>
+            ) : null}
+
+          <ScrollView
+            style={styles.formScroll}
+            showsVerticalScrollIndicator={false}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+          >
 
             {/* Description */}
             <TextInput
+              ref={descriptionInputRef}
               value={description}
               onChangeText={setDescription}
               maxLength={5000}
@@ -241,7 +312,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
                 return (
                   <Pressable
                     key={q.label}
-                    onPress={() => setQuickDate(q.days)}
+                    onPress={() => { Keyboard.dismiss(); setQuickDate(q.days); }}
                     style={[
                       styles.chip,
                       {
@@ -263,42 +334,53 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
               })}
             </View>
 
-            {/* Custom Date & Time Inputs */}
+            {/* Native date and time pickers */}
             <View style={styles.inputRow}>
               <View style={styles.flexHalf}>
-                <TextInput
-                  value={dueDate}
-                  onChangeText={setDueDate}
-                  placeholder="YYYY-MM-DD"
-                  placeholderTextColor={colors.textMuted}
-                  style={[
-                    styles.smallInput,
-                    {
-                      backgroundColor: colors.inputBackground,
-                      borderColor: colors.inputBorder,
-                      color: colors.textPrimary,
-                      borderRadius: borderRadius.md,
-                    },
-                  ]}
-                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Choose due date, currently ${dueDate}`}
+                  onPress={() => openPicker('date')}
+                  style={[styles.pickerButton, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, borderRadius: borderRadius.md }]}
+                >
+                  <Icon name="calendar" size={15} color={colors.accentLight} />
+                  <Text numberOfLines={1} style={[styles.pickerButtonText, { color: colors.textPrimary }]}>
+                    {parseLocalDate(dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </Text>
+                </Pressable>
               </View>
               <View style={styles.flexHalf}>
-                <TextInput
-                  value={dueTime}
-                  onChangeText={setDueTime}
-                  placeholder="Time (e.g. 14:00)"
-                  placeholderTextColor={colors.textMuted}
-                  style={[
-                    styles.smallInput,
-                    {
-                      backgroundColor: colors.inputBackground,
-                      borderColor: colors.inputBorder,
-                      color: colors.textPrimary,
-                      borderRadius: borderRadius.md,
-                    },
-                  ]}
-                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={dueTime ? `Choose due time, currently ${dueTime}` : 'Choose due time'}
+                  onPress={() => openPicker('time')}
+                  style={[styles.pickerButton, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, borderRadius: borderRadius.md }]}
+                >
+                  <Icon name="clock" size={15} color={colors.accentLight} />
+                  <Text numberOfLines={1} style={[styles.pickerButtonText, { color: dueTime ? colors.textPrimary : colors.textMuted }]}>
+                    {dueTime || 'Add a time'}
+                  </Text>
+                </Pressable>
               </View>
+            </View>
+            <View style={styles.quickDateRow}>
+              {[
+                { label: 'Morning', time: '09:00' },
+                { label: 'Afternoon', time: '14:00' },
+                { label: 'Evening', time: '18:00' },
+              ].map((quickTime) => (
+                <Pressable
+                  key={quickTime.label}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: dueTime === quickTime.time }}
+                  onPress={() => applyQuickTime(quickTime.time)}
+                  style={[styles.chip, { backgroundColor: dueTime === quickTime.time ? colors.accent : colors.surfaceSubtle, borderRadius: borderRadius.sm }]}
+                >
+                  <Text style={[styles.chipText, { color: dueTime === quickTime.time ? '#FFFFFF' : colors.textSecondary }]}>
+                    {quickTime.label} · {quickTime.time}
+                  </Text>
+                </Pressable>
+              ))}
             </View>
 
             {/* Priority Selector */}
@@ -314,7 +396,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
                 return (
                   <Pressable
                     key={p}
-                    onPress={() => setPriority(p)}
+                    onPress={() => { Keyboard.dismiss(); setPriority(p); }}
                     style={[
                       styles.priorityOption,
                       {
@@ -344,7 +426,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
                 return (
                   <Pressable
                     key={c}
-                    onPress={() => setCategory(c)}
+                    onPress={() => { Keyboard.dismiss(); setCategory(c); }}
                     style={[
                       styles.categoryChip,
                       {
@@ -369,13 +451,13 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
             {/* Save Button */}
             <Pressable
               onPress={handleSave}
-              disabled={isSubmitting}
+              disabled={isSubmitting || !title.trim()}
               style={({ pressed }) => [
                 styles.saveButton,
                 {
                   backgroundColor: colors.accent,
                   borderRadius: borderRadius.lg,
-                  opacity: pressed || isSubmitting ? 0.8 : 1,
+                  opacity: pressed || isSubmitting ? 0.8 : !title.trim() ? 0.5 : 1,
                 },
               ]}
             >
@@ -387,6 +469,36 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
+      {Platform.OS === 'ios' ? (
+        <Modal visible={pickerMode !== null} transparent animationType="slide" onRequestClose={() => setPickerMode(null)}>
+          <View style={styles.pickerOverlay}>
+            <Pressable style={styles.pickerBackdrop} onPress={() => setPickerMode(null)} />
+            <View style={[styles.pickerSheet, { backgroundColor: colors.surface, borderColor: colors.border, paddingBottom: spacing.lg }]}>
+              <View style={styles.pickerSheetHeader}>
+                <Text style={[styles.pickerSheetTitle, { color: colors.textPrimary }]}>{pickerMode === 'date' ? 'Choose date' : 'Choose time'}</Text>
+                <Pressable accessibilityRole="button" onPress={() => {
+                  if (pickerMode === 'date') setDueDate(formatLocalDate(pickerValue));
+                  if (pickerMode === 'time') setDueTime(formatTime(pickerValue));
+                  setPickerMode(null);
+                }} style={[styles.pickerDoneButton, { backgroundColor: colors.accent }]}>
+                  <Text style={styles.pickerDoneText}>Done</Text>
+                </Pressable>
+              </View>
+              {pickerMode ? (
+                <DateTimePicker
+                  value={pickerValue}
+                  mode={pickerMode}
+                  display="spinner"
+                  is24Hour
+                  themeVariant={colors.isDark ? 'dark' : 'light'}
+                  accentColor={colors.accent}
+                  onValueChange={(_event, selectedDate) => setPickerValue(selectedDate)}
+                />
+              ) : null}
+            </View>
+          </View>
+        </Modal>
+      ) : null}
     </Modal>
   );
 };
@@ -401,6 +513,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   sheetContainer: {
+    flexShrink: 1,
     maxHeight: '90%',
     paddingHorizontal: 20,
     paddingTop: 12,
@@ -437,6 +550,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   formScroll: {
+    flexShrink: 1,
     marginBottom: 10,
   },
   titleInput: {
@@ -487,6 +601,16 @@ const styles = StyleSheet.create({
     padding: 10,
     borderWidth: 1,
   },
+  inlineError: { fontSize: 11, marginTop: -6, marginBottom: 10 },
+  pickerButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, borderWidth: 1 },
+  pickerButtonText: { flexShrink: 1, fontSize: 12, fontWeight: '700' },
+  pickerOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' },
+  pickerBackdrop: { flex: 1 },
+  pickerSheet: { borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, padding: 18 },
+  pickerSheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  pickerSheetTitle: { fontSize: 16, fontWeight: '800' },
+  pickerDoneButton: { minWidth: 64, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingHorizontal: 12 },
+  pickerDoneText: { color: '#FFFFFF', fontWeight: '800' },
   priorityRow: {
     flexDirection: 'row',
     gap: 8,

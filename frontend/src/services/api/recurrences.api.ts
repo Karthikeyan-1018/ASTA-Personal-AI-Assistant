@@ -16,6 +16,14 @@ import type {
  * Axios client for session cookies and CSRF injection.
  */
 export const recurrencesApi = {
+  async generateDue(): Promise<{ generated: number }> {
+    const response = await apiClient.post<{ generated: number }>('/api/recurrences/generate-due');
+    return response.data;
+  },
+  async create(payload: RecurrenceCreate): Promise<RecurrenceResponse> {
+    const response = await apiClient.post<RecurrenceResponse>('/api/recurrences', payload);
+    return response.data;
+  },
   async createForTask(
     taskId: number,
     payload: RecurrenceCreate

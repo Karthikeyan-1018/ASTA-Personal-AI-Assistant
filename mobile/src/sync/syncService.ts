@@ -14,12 +14,12 @@ import {
   markSyncItemFailed,
   markSyncItemProcessing,
   markSyncItemSuccess,
-  getPendingSyncCount,
+  getPendingSyncCounts,
 } from './syncQueue';
 import { MockSyncAdapter } from './mockSyncAdapter';
 import { SyncMode, SyncStatusInfo } from '../types/sync';
 import { ConflictResolver } from './conflictResolver';
-import { LocalTask, TaskCategory, TaskPriority, TaskStatus } from '../types/task';
+import { TaskCategory } from '../types/task';
 
 type SyncListener = (status: SyncStatusInfo) => void;
 
@@ -60,7 +60,12 @@ function normalizeBackendTime(value: string | null | undefined): string | null |
   if (value == null || value.trim() === '') return value;
   const trimmed = value.trim();
   const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
-  if (!match) return trimmed;
+  if (!match) {
+    const twelveHour = /^(1[0-2]|[1-9]):([0-5]\d)(?::([0-5]\d))?\s*(AM|PM)$/i.exec(trimmed);
+    if (!twelveHour) return trimmed;
+    const hour = Number(twelveHour[1]) % 12 + (/PM/i.test(twelveHour[4]) ? 12 : 0);
+    return `${String(hour).padStart(2, '0')}:${twelveHour[2]}${twelveHour[3] == null ? '' : `:${twelveHour[3]}`}`;
+  }
   const hour = Number(match[1]);
   const minute = Number(match[2]);
   const second = match[3] == null ? null : Number(match[3]);
@@ -68,11 +73,63 @@ function normalizeBackendTime(value: string | null | undefined): string | null |
   return `${String(hour).padStart(2, '0')}:${match[2]}${match[3] == null ? '' : `:${match[3]}`}`;
 }
 
+const backendStatuses = new Set(['pending', 'in_progress', 'completed', 'cancelled']);
+const backendPriorities = new Set(['low', 'medium', 'high', 'urgent']);
+
+function normalizeQueuedTask(payload: Record<string, any>): TaskPayload {
+  const title = typeof payload.title === 'string' ? payload.title.trim() : '';
+  if (!title) throw new ApiError('A queued task has no title. Edit it on the phone before syncing.');
+
+  let dueDate: string | null = null;
+  if (typeof payload.due_date === 'string' && payload.due_date.trim()) {
+    const rawDate = payload.due_date.trim();
+    const dateOnly = /^(\d{4}-\d{2}-\d{2})(?:$|T)/.exec(rawDate)?.[1];
+    const parts = dateOnly?.split('-').map(Number);
+    const parsedDate = parts ? new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])) : null;
+    if (!dateOnly || !parts || !parsedDate || parsedDate.toISOString().slice(0, 10) !== dateOnly) {
+      throw new ApiError(`The due date “${rawDate}” is invalid. Edit the task date on the phone and retry.`);
+    }
+    dueDate = dateOnly;
+  }
+
+  const time = dueDate ? normalizeBackendTime(typeof payload.due_time === 'string' ? payload.due_time : null) : null;
+  const normalizedTime = time && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time) ? time : null;
+  const status = typeof payload.status === 'string' && backendStatuses.has(payload.status)
+    ? payload.status
+    : 'pending';
+  const priority = typeof payload.priority === 'string' && backendPriorities.has(payload.priority)
+    ? payload.priority
+    : 'medium';
+  let timezone: string | null = null;
+  if (dueDate && typeof payload.timezone === 'string' && payload.timezone.trim()) {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: payload.timezone.trim() }).format(0);
+      timezone = payload.timezone.trim();
+    } catch {
+      // Drop a stale/unsupported phone timezone rather than rejecting the task.
+    }
+  }
+
+  return {
+    title,
+    description: typeof payload.description === 'string' ? payload.description.trim() || null : null,
+    category: toBackendCategory(payload.category),
+    priority,
+    status,
+    due_date: dueDate,
+    due_time: normalizedTime,
+    // The backend requires deadline metadata to be absent when the due date is cleared.
+    timezone,
+  };
+}
+
 class SyncService {
   private listeners: Set<SyncListener> = new Set();
   private isSyncing = false;
   private isOnline = false;
   private lastSyncTimestamp: string | null = null;
+  private pendingCount = 0;
+  private failedCount = 0;
   private syncMode: SyncMode = 'live';
   private serverUrl = '';
   private token: string | null = null;
@@ -121,8 +178,8 @@ class SyncService {
       isOnline: this.isOnline,
       isSyncing: this.isSyncing,
       lastSyncTimestamp: this.lastSyncTimestamp,
-      pendingCount: 0, // updated asynchronously
-      failedCount: 0,
+      pendingCount: this.pendingCount,
+      failedCount: this.failedCount,
       syncMode: this.syncMode,
       statusMessage: this.statusMessage,
       serverUrl: this.serverUrl,
@@ -132,13 +189,15 @@ class SyncService {
   }
 
   async getStatusInfo(): Promise<SyncStatusInfo> {
-    const pendingCount = await getPendingSyncCount();
+    const queueCounts = await getPendingSyncCounts();
+    this.pendingCount = queueCounts.pendingCount;
+    this.failedCount = queueCounts.failedCount;
     return {
       isOnline: this.isOnline,
       isSyncing: this.isSyncing,
       lastSyncTimestamp: this.lastSyncTimestamp,
-      pendingCount,
-      failedCount: 0,
+      pendingCount: this.pendingCount,
+      failedCount: this.failedCount,
       syncMode: this.syncMode,
       statusMessage: this.statusMessage,
       serverUrl: this.serverUrl,
@@ -220,16 +279,7 @@ class SyncService {
           if (item.entity_type === 'task') {
             const payload = JSON.parse(item.payload_json);
             if (item.operation === 'CREATE') {
-              const res = await apiClient.createTask(this.serverUrl, this.token, {
-                title: payload.title,
-                description: payload.description,
-                category: toBackendCategory(payload.category),
-                priority: payload.priority || 'medium',
-                status: payload.status || 'pending',
-                due_date: payload.due_date,
-                due_time: normalizeBackendTime(payload.due_time),
-                timezone: payload.timezone,
-              });
+              const res = await apiClient.createTask(this.serverUrl, this.token, normalizeQueuedTask(payload));
               await db.runAsync(
                 "UPDATE mobile_tasks SET server_id = ?, sync_state = 'synced', sync_error = NULL WHERE local_id = ?",
                 res.id,
@@ -244,16 +294,7 @@ class SyncService {
                 throw new ApiError('Task update is waiting for its create operation to sync.');
               }
               if (localRow?.server_id) {
-                await apiClient.updateTask(this.serverUrl, this.token, localRow.server_id, {
-                  title: payload.title,
-                  description: payload.description,
-                  category: toBackendCategory(payload.category),
-                  priority: payload.priority,
-                  status: payload.status,
-                  due_date: payload.due_date,
-                  due_time: normalizeBackendTime(payload.due_time),
-                  timezone: payload.timezone,
-                });
+                await apiClient.updateTask(this.serverUrl, this.token, localRow.server_id, normalizeQueuedTask(payload));
               }
               await db.runAsync(
                 "UPDATE mobile_tasks SET sync_state = 'synced', sync_error = NULL WHERE local_id = ?",
@@ -284,54 +325,93 @@ class SyncService {
       }
 
       // Download latest tasks from ASTA backend
-      const remoteRes = await apiClient.listTasks(this.serverUrl, this.token);
-      for (const rTask of remoteRes.tasks) {
-        // Check if exists locally by server_id
-        const existing = await db.getFirstAsync<any>(
-          'SELECT * FROM mobile_tasks WHERE server_id = ?',
-          [rTask.id]
-        );
+      const remoteTasks: ServerTask[] = [];
+      let offset = 0;
+      while (true) {
+        const page = await apiClient.listTasks(this.serverUrl, this.token, offset);
+        remoteTasks.push(...page.tasks);
+        if (page.tasks.length === 0 || (page.total != null && remoteTasks.length >= page.total)) break;
+        offset += page.tasks.length;
+        if (page.tasks.length < 100) break;
+      }
 
-        if (!existing) {
-          const localId = `server-${rTask.id}`;
-          await db.runAsync(
-            `INSERT INTO mobile_tasks (
-              local_id, server_id, title, description, category, priority, status,
-              is_completed, due_date, due_time, timezone, tags_json, subtasks_json,
-              notes, created_at, updated_at, completed_at, sync_state, sync_error
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', NULL, ?, ?, ?, 'synced', NULL)
-            ON CONFLICT(local_id) DO UPDATE SET
-              title = excluded.title, description = excluded.description,
-              category = excluded.category, priority = excluded.priority,
-              status = excluded.status, is_completed = excluded.is_completed,
-              due_date = excluded.due_date, sync_state = 'synced'`,
-            localId,
-            rTask.id,
-            rTask.title,
-            rTask.description,
-            toMobileCategory(rTask.category),
-            rTask.priority || 'medium',
-            rTask.status || 'pending',
-            rTask.status === 'completed' || rTask.is_completed ? 1 : 0,
-            rTask.due_date,
-            rTask.due_time || null,
-            rTask.timezone || null,
-            rTask.created_at,
-            rTask.updated_at || rTask.created_at,
-            rTask.status === 'completed' ? rTask.updated_at || rTask.created_at : null
-          );
+      const remoteIds = new Set(remoteTasks.map((task) => task.id));
+      for (const rTask of remoteTasks) {
+        const existing = await db.getFirstAsync<{ local_id: string; sync_state: string }>(
+          'SELECT local_id, sync_state FROM mobile_tasks WHERE server_id = ? OR local_id = ? LIMIT 1',
+          [rTask.id, `server-${rTask.id}`]
+        );
+        const taskStatus = rTask.status || (rTask.is_completed ? 'completed' : 'pending');
+        const isCompleted = taskStatus === 'completed' || Boolean(rTask.is_completed);
+        const completedAt = rTask.completed_at || (isCompleted ? rTask.updated_at || rTask.created_at : null);
+        const remoteValues = [
+          rTask.id,
+          rTask.title,
+          rTask.description,
+          toMobileCategory(rTask.category),
+          rTask.priority || 'medium',
+          taskStatus,
+          isCompleted ? 1 : 0,
+          rTask.due_date,
+          normalizeBackendTime(rTask.due_time) || null,
+          rTask.timezone || null,
+          rTask.updated_at || rTask.created_at,
+          completedAt,
+        ];
+
+        if (existing) {
+          // Laptop edits refresh clean rows; queued phone edits stay local until their
+          // own outbound changes have reached the laptop.
+          if (existing.sync_state === 'synced') {
+            await db.runAsync(
+              `UPDATE mobile_tasks SET server_id = ?, title = ?, description = ?, category = ?,
+                priority = ?, status = ?, is_completed = ?, due_date = ?, due_time = ?, timezone = ?,
+                updated_at = ?, completed_at = ?, sync_error = NULL WHERE local_id = ? AND sync_state = 'synced'`,
+              ...remoteValues,
+              existing.local_id
+            );
+          }
+          continue;
+        }
+
+        await db.runAsync(
+          `INSERT INTO mobile_tasks (
+            local_id, server_id, title, description, category, priority, status,
+            is_completed, due_date, due_time, timezone, tags_json, subtasks_json,
+            notes, created_at, updated_at, completed_at, sync_state, sync_error
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', NULL, ?, ?, ?, 'synced', NULL)`,
+          `server-${rTask.id}`,
+          ...remoteValues.slice(0, 10),
+          rTask.created_at,
+          remoteValues[10],
+          remoteValues[11]
+        );
+      }
+
+      // Remove laptop tasks that were deleted remotely, but never discard local-only
+      // rows or phone edits that have not synced yet.
+      const syncedRows = await db.getAllAsync<{ local_id: string; server_id: number }>(
+        "SELECT local_id, server_id FROM mobile_tasks WHERE server_id IS NOT NULL AND sync_state = 'synced'"
+      );
+      for (const row of syncedRows) {
+        if (!remoteIds.has(row.server_id)) {
+          await db.runAsync('DELETE FROM mobile_tasks WHERE local_id = ? AND sync_state = \'synced\'', row.local_id);
         }
       }
 
       this.lastSyncTimestamp = new Date().toISOString();
-      const pendingCount = await getPendingSyncCount();
-      this.statusMessage = pendingCount > 0
-        ? 'Connected to ASTA, but ' + pendingCount + ' change(s) remain unsynced. ' + (failedOperations[0] || 'Retry sync after resolving pending changes.')
-        : 'Successfully synced with ASTA laptop.';
+      const queueCounts = await getPendingSyncCounts();
+      this.pendingCount = queueCounts.pendingCount;
+      this.failedCount = queueCounts.failedCount;
+      this.statusMessage = this.failedCount > 0
+        ? `${this.failedCount} change(s) failed to sync. ${failedOperations[0] || 'Tap to retry.'}`
+        : this.pendingCount > 0
+          ? `${this.pendingCount} change(s) are waiting to sync.`
+          : 'Successfully synced with ASTA laptop.';
       this.isOnline = true;
       this.isSyncing = false;
       this.notify();
-      return { success: pendingCount === 0, message: this.statusMessage };
+      return { success: this.pendingCount === 0 && this.failedCount === 0, message: this.statusMessage };
     } catch (err: any) {
       this.isSyncing = false;
       const msg = err instanceof ApiError ? err.message : err?.message || 'Sync failed';

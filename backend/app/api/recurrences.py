@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +32,127 @@ router = APIRouter(
     tags=["Recurrences"],
     dependencies=[Depends(require_csrf)],
 )
+
+
+@router.post("/api/recurrences/generate-due")
+async def generate_due_now(
+    user_id: int = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_db),
+):
+    """Manually run due rules for the current owner (idempotent)."""
+    rules = await recurrence_service.list_recurrences(
+        session=session, user_id=user_id, include_inactive=False, limit=100
+    )
+    generated = 0
+    for rule in rules:
+        if rule.pause_until and rule.pause_until > datetime.now(timezone.utc):
+            continue
+        if rule.next_generation_at and rule.next_generation_at > datetime.now(timezone.utc):
+            continue
+        generated += len(await recurrence_service.generate_due(session, rule))
+    return {"generated": generated}
+
+
+@router.post("/api/recurrences/{recurrence_id}/generate")
+async def generate_rule_now(
+    recurrence_id: int,
+    user_id: int = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_db),
+):
+    rule = await recurrence_service.get_recurrence(session, user_id, recurrence_id)
+    tasks = await recurrence_service.generate_due(session, rule)
+    return {"generated": len(tasks)}
+
+
+@router.post("/api/recurrences/{recurrence_id}/pause")
+async def pause_recurrence(
+    recurrence_id: int,
+    pause_until: datetime | None = None,
+    user_id: int = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_db),
+):
+    rule = await recurrence_service.get_recurrence(session, user_id, recurrence_id)
+    rule.is_active = False
+    rule.pause_until = pause_until
+    rule.next_generation_at = None
+    await session.commit()
+    await session.refresh(rule)
+    return RecurrenceResponse.model_validate(rule)
+
+
+@router.post("/api/recurrences/{recurrence_id}/resume", response_model=RecurrenceResponse)
+async def resume_recurrence(
+    recurrence_id: int,
+    user_id: int = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_db),
+):
+    rule = await recurrence_service.get_recurrence(session, user_id, recurrence_id)
+    rule.is_active = True
+    rule.pause_until = None
+    rule.next_generation_at = datetime.now(timezone.utc)
+    await session.commit()
+    await session.refresh(rule)
+    return rule
+
+
+@router.post("/api/recurrences/{recurrence_id}/skip")
+async def skip_next_occurrence(
+    recurrence_id: int,
+    user_id: int = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_db),
+):
+    from datetime import timedelta
+    from app.services.recurrence_service import iter_occurrence_dates
+    rule = await recurrence_service.get_recurrence(session, user_id, recurrence_id)
+    next_date = next(iter_occurrence_dates(rule, rule.last_generated_date, rule.start_date + timedelta(days=3660), limit=1), None)
+    if next_date is None:
+        raise _validation_error(ValueError("No upcoming occurrence can be skipped."))
+    rule.last_generated_date = next_date
+    rule.next_generation_at = datetime.now(timezone.utc)
+    await session.commit()
+    return {"skipped_date": next_date}
+
+
+@router.post("/api/recurrences/{recurrence_id}/duplicate", response_model=RecurrenceResponse, status_code=status.HTTP_201_CREATED)
+async def duplicate_recurrence(
+    recurrence_id: int,
+    user_id: int = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_db),
+):
+    source = await recurrence_service.get_recurrence(session, user_id, recurrence_id)
+    return await recurrence_service.create_standalone(session, user_id, {
+        "title": source.title or "Recurring task copy", "notes": source.notes,
+        "priority": source.priority, "frequency": source.frequency,
+        "interval": source.interval, "weekdays": source.weekdays,
+        "start_date": source.start_date, "end_date": source.end_date,
+        "timezone": source.timezone, "anchor_time": source.anchor_time,
+        "end_after": source.end_after,
+        "reminder_offset_minutes": source.reminder_offset_minutes,
+    })
+
+
+@router.post(
+    "/api/recurrences",
+    response_model=RecurrenceResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_standalone_recurrence(
+    payload: RecurrenceCreate,
+    user_id: int = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_db),
+):
+    """Create a recurrence template without requiring an existing task."""
+    try:
+        return await recurrence_service.create_standalone(
+            session=session,
+            user_id=user_id,
+            values=payload.model_dump(),
+        )
+    except RecurrenceValidationError as error:
+        raise _validation_error(error) from error
+    except Exception as error:
+        logger.exception("Unexpected error while creating a recurrence template.")
+        raise HTTPException(status_code=500, detail="Unable to create recurrence.") from error
 
 
 def _task_not_found() -> HTTPException:

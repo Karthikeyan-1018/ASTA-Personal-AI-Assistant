@@ -21,6 +21,7 @@ import { AssistantScreen } from './features/assistant/AssistantScreen';
 import { SettingsScreen } from './features/settings/SettingsScreen';
 import { TaskFormBottomSheet } from './components/tasks/TaskFormBottomSheet';
 import { TaskDetailsModal } from './components/tasks/TaskDetailsModal';
+import { SyncStatusSheet } from './components/common/SyncStatusSheet';
 import { FocusScreen } from './features/focus/FocusScreen';
 import { NotesScreen } from './features/notes/NotesScreen';
 import { AnalyticsScreen } from './features/analytics/AnalyticsScreen';
@@ -92,6 +93,11 @@ function MainAppShell() {
         <TaskDetailsModal
           visible={activeModal?.type === 'task_details'}
           taskId={activeModal?.type === 'task_details' ? activeModal.taskId : null}
+          onClose={closeModal}
+        />
+
+        <SyncStatusSheet
+          visible={activeModal?.type === 'sync_status'}
           onClose={closeModal}
         />
 

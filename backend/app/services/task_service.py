@@ -799,15 +799,18 @@ class TaskService:
         offset: int = 0,
     ) -> tuple[list[Task], int]:
 
-        return await self.list_tasks(
-            session=session,
-            user_id=user_id,
-            status=TaskStatus.COMPLETED,
-            limit=limit,
-            offset=offset,
-            sort_by="updated_at",
-            sort_order="desc",
+        conditions = [Task.user_id == user_id, Task.status == TaskStatus.COMPLETED]
+        total = int(await session.scalar(
+            select(func.count()).select_from(Task).where(*conditions)
+        ) or 0)
+        result = await session.execute(
+            select(Task)
+            .where(*conditions)
+            .order_by(func.coalesce(Task.completed_at, Task.updated_at).desc(), Task.id.asc())
+            .limit(limit)
+            .offset(offset)
         )
+        return list(result.scalars().all()), total
 
     # ------------------------------------------------------------------
     # Deadline retrieval

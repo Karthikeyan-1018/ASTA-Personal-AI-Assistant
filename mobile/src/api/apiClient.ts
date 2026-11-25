@@ -15,6 +15,7 @@ export interface ServerTask {
   due_date: string | null;
   due_time?: string | null;
   timezone?: string | null;
+  completed_at?: string | null;
   created_at: string;
   updated_at?: string;
 }
@@ -149,10 +150,10 @@ export const apiClient = {
   logout: (baseUrl: string, token: string): Promise<void> =>
     request<void>(baseUrl, '/api/auth/mobile/logout', token, { method: 'POST' }),
 
-  listTasks: (baseUrl: string, token: string): Promise<{ tasks: ServerTask[]; total?: number }> =>
+  listTasks: (baseUrl: string, token: string, offset = 0): Promise<{ tasks: ServerTask[]; total?: number }> =>
     request<{ tasks: ServerTask[]; total?: number }>(
       baseUrl,
-      '/api/tasks/?limit=100&sort_by=created_at&sort_order=desc',
+      `/api/tasks/?limit=100&offset=${offset}&sort_by=created_at&sort_order=desc`,
       token
     ),
 

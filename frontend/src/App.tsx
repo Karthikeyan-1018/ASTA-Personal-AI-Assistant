@@ -64,6 +64,7 @@ function sectionToPath(section: NavSectionId): string {
 const AppShell: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const reminders = useReminderStore((s) => s.reminders);
 
   const activeSection = pathToSection(location.pathname);
 
@@ -96,6 +97,29 @@ const AppShell: React.FC = () => {
     useMemoryStore.getState().fetchMemories().catch(() => {});
     useToolStore.getState().fetchTools().catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    const notifyDueReminders = () => {
+      if (Notification.permission !== 'granted') return;
+      let delivered: string[] = [];
+      try { delivered = JSON.parse(localStorage.getItem('asta.reminder.desktopNotified') || '[]') as string[]; } catch { delivered = []; }
+      const deliveredSet = new Set(delivered);
+      const dueReminders = useReminderStore.getState().reminders.filter((reminder) =>
+        reminder.status === 'pending' && Date.parse(reminder.remindAt) <= Date.now()
+      );
+      dueReminders.forEach((reminder) => {
+        const key = `${reminder.id}:${reminder.remindAt}`;
+        if (deliveredSet.has(key)) return;
+        new Notification(reminder.title, { body: 'Your ASTA reminder is due now.' });
+        deliveredSet.add(key);
+      });
+      localStorage.setItem('asta.reminder.desktopNotified', JSON.stringify(Array.from(deliveredSet).slice(-250)));
+    };
+    notifyDueReminders();
+    const timer = window.setInterval(notifyDueReminders, 30_000);
+    return () => window.clearInterval(timer);
+  }, [reminders]);
 
   useEffect(() => {
     // Controlled polling: the store serialises requests, starts with an

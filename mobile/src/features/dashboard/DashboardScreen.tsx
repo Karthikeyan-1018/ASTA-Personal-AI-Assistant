@@ -17,20 +17,28 @@ import { formatLocalDate } from '../../utils/dateUtils';
 
 export const DashboardScreen: React.FC = () => {
   const { colors, borderRadius, spacing } = useTheme();
-  const { tasks, toggleTask, triggerSync } = useTasks();
+  const { tasks, toggleTask } = useTasks();
   const { switchTab, openModal } = useNavigation();
 
   const todayStr = formatLocalDate();
+  const tomorrowDate = new Date();
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const tomorrowStr = formatLocalDate(tomorrowDate);
 
   // Statistics calculation based on real local SQLite data
   const activeTasks = tasks.filter(
     (t) => !t.is_completed && t.status !== 'completed' && t.status !== 'cancelled'
   );
   
-  const todayTasks = tasks.filter((t) => t.due_date === todayStr && t.status !== 'cancelled');
-  const todayCompleted = todayTasks.filter((t) => t.is_completed || t.status === 'completed').length;
-  const todayRemaining = todayTasks.length - todayCompleted;
-  const todayProgress = todayTasks.length > 0 ? todayCompleted / todayTasks.length : 0;
+  const todayAllTasks = tasks.filter((t) => t.due_date === todayStr && t.status !== 'cancelled');
+  const todayTasks = activeTasks.filter((t) => t.due_date === todayStr);
+  const overdueTasks = activeTasks
+    .filter((t) => t.due_date && t.due_date < todayStr)
+    .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''));
+  const tomorrowTasks = activeTasks.filter((t) => t.due_date === tomorrowStr);
+  const todayCompleted = todayAllTasks.filter((t) => t.is_completed || t.status === 'completed').length;
+  const todayRemaining = todayAllTasks.length - todayCompleted;
+  const todayProgress = todayAllTasks.length > 0 ? todayCompleted / todayAllTasks.length : 0;
 
   const urgentTasks = activeTasks.filter(
     (t) => t.priority === 'urgent' || t.priority === 'high'
@@ -65,7 +73,7 @@ export const DashboardScreen: React.FC = () => {
       contentContainerStyle={[styles.content, { paddingBottom: 150 }]}
       showsVerticalScrollIndicator={false}
     >
-      <Header onSyncPress={() => triggerSync()} />
+      <Header onSyncPress={() => openModal({ type: 'sync_status' })} />
 
       {/* Daily Progress Card - Linear & Things 3 styled */}
       <View
@@ -83,18 +91,18 @@ export const DashboardScreen: React.FC = () => {
             TODAY'S EXECUTION
           </Text>
           <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
-            {todayTasks.length === 0 ? 'Nothing due today' : "Today's progress"}
+            {todayAllTasks.length === 0 ? 'Nothing due today' : "Today's progress"}
           </Text>
           <Text style={[styles.cardDesc, { color: colors.textSecondary }]}>
-            {todayTasks.length === 0
+            {todayAllTasks.length === 0
               ? 'Your schedule is clear. Add a task whenever you’re ready.'
-              : `${todayCompleted} of ${todayTasks.length} tasks completed.`}
+              : `${todayCompleted} of ${todayAllTasks.length} tasks completed.`}
           </Text>
 
-          {todayTasks.length > 0 ? (
+          {todayAllTasks.length > 0 ? (
             <View style={styles.progressStatsRow}>
               <View style={styles.statItem}>
-                <Text style={[styles.statNum, { color: colors.textPrimary }]}>{todayTasks.length}</Text>
+                <Text style={[styles.statNum, { color: colors.textPrimary }]}>{todayAllTasks.length}</Text>
                 <Text style={[styles.statLabel, { color: colors.textMuted }]}>Today</Text>
               </View>
               <View style={styles.statDivider} />
@@ -111,7 +119,7 @@ export const DashboardScreen: React.FC = () => {
           ) : null}
         </View>
 
-        {todayTasks.length > 0 ? (
+        {todayAllTasks.length > 0 ? (
           <View style={styles.cardRight}>
             <ProgressRing
               progress={todayProgress}
@@ -154,6 +162,23 @@ export const DashboardScreen: React.FC = () => {
         ))}
       </View>
 
+      {activeTasks.length === 0 ? (
+        <View style={[styles.emptyState, { backgroundColor: colors.surface, borderColor: colors.cardBorder, borderRadius: borderRadius.xl }]}>
+          <View style={[styles.emptyIcon, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.full }]}>
+            <Icon name="check" size={22} color={colors.accentLight} />
+          </View>
+          <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>{tasks.length === 0 ? 'A fresh start' : 'All caught up'}</Text>
+          <Text style={[styles.emptyDescription, { color: colors.textSecondary }]}>
+            {tasks.length === 0
+              ? 'No tasks on your list yet. Add one and ASTA will help you keep it on track.'
+              : 'No active tasks right now. You can review completed work in Tasks.'}
+          </Text>
+          <Pressable onPress={() => openModal({ type: 'create_task' })} style={[styles.emptyButton, { backgroundColor: colors.accent }]}>
+            <Text style={styles.emptyButtonText}>Create your first task</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       {/* Urgent & Important Section (if any) */}
       {urgentTasks.length > 0 ? (
         <View style={styles.sectionWrap}>
@@ -175,6 +200,16 @@ export const DashboardScreen: React.FC = () => {
         </View>
       ) : null}
 
+      {overdueTasks.length > 0 ? (
+        <View style={styles.sectionWrap}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[styles.sectionHeading, { color: colors.priorityUrgent }]}>Overdue</Text>
+            <Text style={[styles.sectionCount, { color: colors.priorityUrgent }]}>{overdueTasks.length}</Text>
+          </View>
+          {overdueTasks.slice(0, 4).map((task) => <TaskCard key={task.local_id} task={task} onToggle={toggleTask} />)}
+        </View>
+      ) : null}
+
       {/* Today's Tasks */}
       {todayTasks.length > 0 ? <View style={styles.sectionWrap}>
         <View style={styles.sectionHeaderRow}>
@@ -188,6 +223,16 @@ export const DashboardScreen: React.FC = () => {
           <TaskCard key={task.local_id} task={task} onToggle={toggleTask} />
         ))}
       </View> : null}
+
+      {tomorrowTasks.length > 0 ? (
+        <View style={styles.sectionWrap}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[styles.sectionHeading, { color: colors.textPrimary }]}>Tomorrow</Text>
+            <Text style={[styles.sectionCount, { color: colors.textMuted }]}>{tomorrowTasks.length}</Text>
+          </View>
+          {tomorrowTasks.slice(0, 4).map((task) => <TaskCard key={task.local_id} task={task} onToggle={toggleTask} />)}
+        </View>
+      ) : null}
 
       {/* Upcoming Deadlines */}
       {upcomingTasks.length > 0 ? (
@@ -206,6 +251,7 @@ export const DashboardScreen: React.FC = () => {
           ))}
         </View>
       ) : null}
+
     </ScrollView>
   );
 };
@@ -296,6 +342,12 @@ const styles = StyleSheet.create({
   sectionWrap: {
     marginBottom: 22,
   },
+  emptyState: { alignItems: 'center', borderWidth: 1, padding: 22, marginBottom: 22 },
+  emptyIcon: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  emptyTitle: { fontSize: 18, fontWeight: '800' },
+  emptyDescription: { fontSize: 13, lineHeight: 19, textAlign: 'center', marginTop: 6 },
+  emptyButton: { marginTop: 16, borderRadius: 12, paddingHorizontal: 18, paddingVertical: 11 },
+  emptyButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

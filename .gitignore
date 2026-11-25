@@ -23,6 +23,9 @@ backend/venv/
 node_modules/
 dist/
 build/
+/desktop/release/
+/mobile/.gradle-home/
+/resources/
 
 # Logs
 *.log

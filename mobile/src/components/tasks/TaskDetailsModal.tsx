@@ -51,6 +51,9 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
   const [subtasks, setSubtasks] = useState<SubTask[]>([]);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
   const [isEditing, setIsEditing] = useState(false);
+  const [isDeleteConfirmVisible, setIsDeleteConfirmVisible] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
     if (task) {
@@ -115,17 +118,23 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
   };
 
   const handleDeleteTask = () => {
-    Alert.alert('Delete Task', `Are you sure you want to delete "${task.title}"?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          await removeTask(task.local_id);
-          onClose();
-        },
-      },
-    ]);
+    setDeleteError('');
+    setIsDeleteConfirmVisible(true);
+  };
+
+  const confirmDeleteTask = async () => {
+    if (isDeleting) return;
+    setIsDeleting(true);
+    setDeleteError('');
+    try {
+      await removeTask(task.local_id);
+      setIsDeleteConfirmVisible(false);
+      onClose();
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : 'Could not delete this task. Try again.');
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const handleStartFocus = () => {
@@ -134,7 +143,10 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={() => {
+      if (isDeleteConfirmVisible) setIsDeleteConfirmVisible(false);
+      else onClose();
+    }}>
       <View style={styles.overlay}>
         <Pressable style={styles.backdrop} onPress={onClose} />
 
@@ -193,10 +205,12 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
               </Pressable>
 
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Delete task"
                 onPress={handleDeleteTask}
-                style={[styles.actionButton, { backgroundColor: colors.dangerLight, borderRadius: borderRadius.sm }]}
+                style={[styles.actionButton, styles.deleteButton, { backgroundColor: colors.dangerLight, borderRadius: borderRadius.sm }]}
               >
-                <Icon name="trash" size={14} color={colors.danger} />
+                <Text style={[styles.actionButtonText, { color: colors.danger }]}>Delete</Text>
               </Pressable>
 
               <Pressable onPress={onClose} style={styles.closeBtn}>
@@ -435,6 +449,49 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
             </View>
           </ScrollView>
         </View>
+
+        {isDeleteConfirmVisible ? (
+          <View style={styles.deleteConfirmOverlay}>
+            <Pressable
+              accessibilityLabel="Dismiss delete confirmation"
+              style={StyleSheet.absoluteFill}
+              onPress={() => setIsDeleteConfirmVisible(false)}
+            />
+            <View
+              accessibilityViewIsModal
+              style={[styles.deleteConfirmCard, { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: borderRadius.xl }]}
+            >
+              <Text style={[styles.deleteEyebrow, { color: colors.danger }]}>DELETE TASK</Text>
+              <Text style={[styles.deleteTitle, { color: colors.textPrimary }]}>Remove this task?</Text>
+              <Text numberOfLines={2} style={[styles.deleteTaskName, { color: colors.textSecondary }]}>
+                “{task.title}”
+              </Text>
+              <Text style={[styles.deleteDescription, { color: colors.textMuted }]}>
+                This task will be removed from your list.
+              </Text>
+              {deleteError ? <Text accessibilityLiveRegion="polite" style={[styles.deleteError, { color: colors.danger }]}>{deleteError}</Text> : null}
+              <View style={styles.deleteDialogActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setIsDeleteConfirmVisible(false)}
+                  disabled={isDeleting}
+                  style={[styles.deleteDialogButton, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.md }]}
+                >
+                  <Text style={[styles.deleteDialogCancelText, { color: colors.textSecondary }]}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Confirm delete task"
+                  onPress={() => void confirmDeleteTask()}
+                  disabled={isDeleting}
+                  style={[styles.deleteDialogButton, { backgroundColor: colors.danger, borderRadius: borderRadius.md, opacity: isDeleting ? 0.7 : 1 }]}
+                >
+                  <Text style={styles.deleteDialogDangerText}>{isDeleting ? 'Deleting…' : 'Delete task'}</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        ) : null}
       </View>
     </Modal>
   );
@@ -476,11 +533,30 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   actionButton: {
+    minHeight: 44,
     paddingHorizontal: 12,
-    paddingVertical: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  deleteButton: { minWidth: 60 },
+  deleteConfirmOverlay: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    backgroundColor: 'rgba(0, 0, 0, 0.68)',
+  },
+  deleteConfirmCard: { width: '100%', maxWidth: 380, borderWidth: 1, padding: 22, shadowColor: '#000000', shadowOpacity: 0.3, shadowRadius: 24, elevation: 12 },
+  deleteEyebrow: { fontSize: 10, fontWeight: '900', letterSpacing: 1.3 },
+  deleteTitle: { fontSize: 20, fontWeight: '800', marginTop: 8 },
+  deleteTaskName: { fontSize: 14, fontWeight: '600', marginTop: 8 },
+  deleteDescription: { fontSize: 12, lineHeight: 18, marginTop: 8 },
+  deleteError: { fontSize: 12, lineHeight: 17, marginTop: 10 },
+  deleteDialogActions: { flexDirection: 'row', gap: 10, marginTop: 20 },
+  deleteDialogButton: { minHeight: 46, flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  deleteDialogCancelText: { fontSize: 13, fontWeight: '700' },
+  deleteDialogDangerText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   actionButtonText: {
     fontSize: 12,
     fontWeight: '700',

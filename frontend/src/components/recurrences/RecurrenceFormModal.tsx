@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, Loader2, Lock, Repeat, X } from 'lucide-react';
 import type { RecurrenceCreate, RecurrenceUpdate } from '../../types/api.types';
 import type {
@@ -30,7 +30,7 @@ export interface RecurrenceFormModalProps {
   isSubmitting: boolean;
   error: string | null;
   onClose: () => void;
-  onCreate: (taskId: number, payload: RecurrenceCreate) => void | Promise<void>;
+  onCreate: (taskId: number | null, payload: RecurrenceCreate) => void | Promise<void>;
   onUpdate: (ruleId: number, payload: RecurrenceUpdate) => void | Promise<void>;
   onClearError?: () => void;
 }
@@ -43,7 +43,11 @@ const FREQUENCY_OPTIONS: Array<{
   { value: 'daily', label: 'Daily', hint: 'Every day or every N days' },
   { value: 'weekly', label: 'Weekly', hint: 'Selected weekdays each week' },
   { value: 'monthly', label: 'Monthly', hint: 'Same day each month' },
+  { value: 'yearly', label: 'Yearly', hint: 'Same date each year' },
+  { value: 'custom', label: 'Custom', hint: 'Every N days' },
 ];
+const TODAY_LOCAL = new Date().toLocaleDateString('en-CA');
+const NEXT_HOUR_LOCAL = `${String((new Date().getHours() + 1) % 24).padStart(2, '0')}:00`;
 
 function applyStartWeekday(
   date: string,
@@ -68,10 +72,33 @@ export const RecurrenceFormModal: React.FC<RecurrenceFormModalProps> = ({
   onClearError,
 }) => {
   const isEdit = mode === 'edit' && Boolean(rule);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    const focusables = () => dialog?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? [];
+    focusables()[0]?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); onCloseRef.current(); return; }
+      if (event.key !== 'Tab') return;
+      const items = focusables();
+      if (!items.length) return;
+      if (event.shiftKey && document.activeElement === items[0]) { event.preventDefault(); items[items.length - 1].focus(); }
+      else if (!event.shiftKey && document.activeElement === items[items.length - 1]) { event.preventDefault(); items[0].focus(); }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => { document.removeEventListener('keydown', onKeyDown); previous?.focus(); };
+  }, []);
 
   const [taskId, setTaskId] = useState(
     isEdit && rule ? String(rule.taskId) : ''
   );
+  const [title, setTitle] = useState(rule?.title ?? '');
+  const [notes, setNotes] = useState(rule?.notes ?? '');
+  const [priority, setPriority] = useState<NonNullable<RecurrenceCreate['priority']>>(rule?.priority ?? 'medium');
+  const [anchorTime, setAnchorTime] = useState(rule?.anchorTime?.slice(0, 5) ?? NEXT_HOUR_LOCAL);
   const [frequency, setFrequency] = useState<RecurrenceFrequency>(
     rule?.frequency ?? 'daily'
   );
@@ -79,7 +106,7 @@ export const RecurrenceFormModal: React.FC<RecurrenceFormModalProps> = ({
   const [weekdays, setWeekdays] = useState<number[]>(
     rule?.weekdays ? [...rule.weekdays] : []
   );
-  const [startDate, setStartDate] = useState(rule?.startDate ?? '');
+  const [startDate, setStartDate] = useState(rule?.startDate ?? TODAY_LOCAL);
   const [endDate, setEndDate] = useState(rule?.endDate ?? '');
   const [formError, setFormError] = useState<string | null>(null);
   const [noChanges, setNoChanges] = useState(false);
@@ -181,6 +208,11 @@ export const RecurrenceFormModal: React.FC<RecurrenceFormModalProps> = ({
         return;
       }
 
+      if (title.trim() && title.trim() !== (rule.title ?? '')) {
+        result.payload.title = title.trim();
+      }
+      if (notes !== (rule.notes ?? '')) result.payload.notes = notes || null;
+      if (priority !== (rule.priority ?? 'medium')) result.payload.priority = priority;
       if (Object.keys(result.payload).length === 0) {
         setNoChanges(true);
         return;
@@ -191,7 +223,13 @@ export const RecurrenceFormModal: React.FC<RecurrenceFormModalProps> = ({
     }
 
     if (!selectedTask) {
-      setFormError('Select a task with a due date.');
+      if (!title.trim()) { setFormError('Enter a task title.'); return; }
+      if (!isValidIsoDate(startDate)) { setFormError('Choose a valid start date.'); return; }
+      await onCreate(null, {
+        title: title.trim(), frequency, interval: Number(interval), weekdays,
+        notes: notes || null, priority, anchor_time: anchorTime || null,
+        start_date: startDate, end_date: endDate || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      });
       return;
     }
 
@@ -223,6 +261,7 @@ export const RecurrenceFormModal: React.FC<RecurrenceFormModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="recurrence-form-title"
@@ -252,6 +291,13 @@ export const RecurrenceFormModal: React.FC<RecurrenceFormModalProps> = ({
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           {isEdit && rule ? (
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+              <label htmlFor="recurrence-title" className="block text-xs font-medium text-slate-300">Task title *</label>
+              <input id="recurrence-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={255} className="mt-1 h-9 w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 text-xs text-white" />
+              <textarea aria-label="Notes" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Optional notes" maxLength={5000} className="mt-2 min-h-16 w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-white" />
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <select aria-label="Priority" value={priority} onChange={(event) => setPriority(event.target.value as NonNullable<RecurrenceCreate['priority']>)} className="h-9 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-white"><option value="low">Low priority</option><option value="medium">Medium priority</option><option value="high">High priority</option><option value="urgent">Urgent priority</option></select>
+                <input aria-label="Start time" type="time" value={anchorTime} onChange={(event) => setAnchorTime(event.target.value)} className="h-9 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-white" />
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
@@ -293,27 +339,26 @@ export const RecurrenceFormModal: React.FC<RecurrenceFormModalProps> = ({
               >
                 Task *
               </label>
+              <label htmlFor="recurrence-title" className="block text-xs font-medium text-slate-300">Task title *</label>
+              <input id="recurrence-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Review lab notes" maxLength={255} required={!isEdit} className="mt-1 h-10 w-full rounded-xl border border-slate-800 bg-slate-900 px-3 text-xs text-white" />
+              <textarea aria-label="Notes" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Optional notes" maxLength={5000} className="mt-2 min-h-16 w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-white" />
+              <div className="mt-2 grid grid-cols-2 gap-2"><select aria-label="Priority" value={priority} onChange={(event) => setPriority(event.target.value as NonNullable<RecurrenceCreate['priority']>)} className="h-10 rounded-xl border border-slate-800 bg-slate-900 px-2 text-xs text-white"><option value="low">Low priority</option><option value="medium">Medium priority</option><option value="high">High priority</option><option value="urgent">Urgent priority</option></select><input aria-label="Start time" type="time" value={anchorTime} onChange={(event) => setAnchorTime(event.target.value)} className="h-10 rounded-xl border border-slate-800 bg-slate-900 px-2 text-xs text-white" /></div>
+              <label htmlFor="recurrence-task" className="mt-3 block text-xs font-medium text-slate-300">Optional: create from an existing task</label>
               <select
                 id="recurrence-task"
-                required
                 value={taskId}
                 onChange={handleTaskChange}
                 disabled={isSubmitting}
                 className="mt-1 h-10 w-full rounded-xl border border-slate-800 bg-slate-900 px-2.5 text-xs text-slate-200 focus:border-violet-500/60 focus:outline-none disabled:opacity-60"
               >
-                <option value="">Select an open task with a due date</option>
+                <option value="">From scratch</option>
                 {candidateTasks.map((task) => (
                   <option key={task.backendId} value={task.backendId}>
                     {task.title} — due {task.dueDate}
                   </option>
                 ))}
               </select>
-              {candidateTasks.length === 0 && (
-                <p className="mt-1 text-[11px] text-amber-300/80">
-                  No eligible tasks. A recurrence requires an open task with a
-                  due date that does not already have a rule.
-                </p>
-              )}
+              {candidateTasks.length === 0 && <p className="mt-1 text-[11px] text-slate-400">No eligible source tasks. You can still create a rule from scratch.</p>}
               {selectedTask?.dueDate && (
                 <p className="mt-1 text-[11px] text-slate-500">
                   The backend uses this task&apos;s deadline as the default start
@@ -418,7 +463,7 @@ export const RecurrenceFormModal: React.FC<RecurrenceFormModalProps> = ({
                 htmlFor="recurrence-start-date"
                 className="block text-xs font-medium text-slate-300"
               >
-                {isEdit ? 'Start date (fixed)' : 'Start date *'}
+                  {isEdit ? 'Start date (fixed)' : 'Start date *'}
               </label>
               {isEdit && rule ? (
                 <div className="mt-1 flex h-10 items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/60 px-3 text-xs text-slate-400">
@@ -440,7 +485,7 @@ export const RecurrenceFormModal: React.FC<RecurrenceFormModalProps> = ({
               <p className="mt-1 text-[11px] text-slate-500">
                 {isEdit
                   ? 'The start date is immutable after creation.'
-                  : 'Defaults to the selected task deadline and cannot be before it.'}
+                    : 'The first occurrence begins on this date.'}
               </p>
             </div>
 

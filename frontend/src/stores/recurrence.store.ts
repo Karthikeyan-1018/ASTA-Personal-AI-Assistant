@@ -30,6 +30,7 @@ let fetchInFlight = false;
 let stateVersion = 0;
 
 const ALLOWED_UPDATE_KEYS = new Set([
+  'title', 'notes', 'priority', 'pause_until', 'end_after', 'reminder_offset_minutes',
   'frequency',
   'interval',
   'weekdays',
@@ -244,7 +245,7 @@ interface RecurrenceStoreState {
 
   fetchRecurrences: () => Promise<boolean>;
   createRecurrence: (
-    taskId: number,
+    taskId: number | null,
     payload: RecurrenceCreate
   ) => Promise<RecurrenceRule | null>;
   updateRecurrence: (
@@ -332,7 +333,7 @@ export const useRecurrenceStore = create<RecurrenceStoreState>((set, get) => ({
       return null;
     }
 
-    if (get().rules.some((rule) => rule.taskId === taskId)) {
+    if (taskId !== null && get().rules.some((rule) => rule.taskId === taskId)) {
       set({
         createError:
           'This task already has a recurrence rule. Edit the existing rule instead.',
@@ -349,7 +350,9 @@ export const useRecurrenceStore = create<RecurrenceStoreState>((set, get) => ({
     set({ isCreating: true, createError: null, successMessage: null });
 
     try {
-      const created = await recurrencesApi.createForTask(taskId, payload);
+      const created = taskId === null
+        ? await recurrencesApi.create(payload)
+        : await recurrencesApi.createForTask(taskId, payload);
       const mapped = mapRecurrenceResponse(created);
 
       stateVersion += 1;

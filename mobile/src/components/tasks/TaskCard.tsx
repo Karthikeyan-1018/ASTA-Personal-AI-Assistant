@@ -26,6 +26,19 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onToggle, onPress }) =
     task.due_date && task.due_date < formatLocalDate() && !isCompleted && task.status !== 'cancelled'
   );
   const friendlyDueDate = formatFriendlyDate(task.due_date);
+  const completionDate = new Date(task.completed_at || task.updated_at);
+  const completionLabel = (() => {
+    if (!isCompleted || Number.isNaN(completionDate.getTime())) return null;
+    const today = formatLocalDate();
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const completedDay = formatLocalDate(completionDate);
+    const dayLabel = completedDay === today ? 'today' : completedDay === formatLocalDate(yesterday)
+      ? 'yesterday'
+      : completionDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    const time = completionDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return `Completed ${dayLabel}, ${time}`;
+  })();
   const completedSubtasks = task.subtasks.filter((s) => s.is_completed).length;
   const totalSubtasks = task.subtasks.length;
 
@@ -64,6 +77,10 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onToggle, onPress }) =
           {/* Checkbox */}
           <Pressable
             hitSlop={12}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: isCompleted }}
+            accessibilityLabel={`${isCompleted ? 'Reopen' : 'Complete'} task: ${task.title}`}
+            accessibilityHint={isCompleted ? 'Moves this task back to active tasks' : 'Moves this task into completed tasks'}
             onPress={(event) => {
               event.stopPropagation();
               onToggle(task.local_id);
@@ -112,7 +129,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onToggle, onPress }) =
           <Badge type="category" category={task.category} />
           <Badge type="priority" priority={task.priority} />
 
-          {task.due_date ? (
+          {completionLabel ? (
+            <View accessibilityLabel={`${completionLabel}. Full timestamp ${completionDate.toISOString()}`} style={[styles.dueBadge, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.xs }]}>
+              <Text style={[styles.dueText, { color: colors.textSecondary }]}>✓ {completionLabel}</Text>
+            </View>
+          ) : task.due_date ? (
             <View style={[styles.dueBadge, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.xs }]}>
               <Text style={[styles.dueText, { color: colors.textSecondary }]}>
                 ◷ {friendlyDueDate}
@@ -139,17 +160,27 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onToggle, onPress }) =
           ) : null}
 
           <View style={styles.syncWrap}>
-          <Badge
-            type="sync"
-            syncState={task.sync_state}
-            label={
-              isCompleted && task.sync_state === 'pending_sync'
-                ? 'DONE · WAITING TO SYNC'
-                : isCompleted && task.sync_state === 'sync_failed'
-                ? 'DONE · SYNC FAILED'
-                : undefined
-            }
-          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Task sync status: ${task.sync_state.replace('_', ' ')}. Tap for sync details.`}
+            onPress={(event) => {
+              event.stopPropagation();
+              openModal({ type: 'sync_status' });
+            }}
+            hitSlop={6}
+          >
+            <Badge
+              type="sync"
+              syncState={task.sync_state}
+              label={
+                isCompleted && task.sync_state === 'pending_sync'
+                  ? 'DONE · WAITING TO SYNC'
+                  : isCompleted && task.sync_state === 'sync_failed'
+                  ? 'DONE · SYNC FAILED'
+                  : undefined
+              }
+            />
+          </Pressable>
           </View>
         </View>
       </View>

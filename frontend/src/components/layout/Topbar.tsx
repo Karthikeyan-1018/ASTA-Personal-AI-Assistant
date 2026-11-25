@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Search,
   Bell,
@@ -77,13 +77,17 @@ const SECTION_META: Record<NavSectionId, SectionMetadata> = {
 
 export interface TopbarProps {
   activeSection: NavSectionId;
-  onOpenMobileMenu: () => void;
+  navigationOpen: boolean;
+  onToggleNavigation: () => void;
+  navigationButtonRef: React.RefObject<HTMLButtonElement | null>;
   pageAction?: React.ReactNode;
 }
 
 export const Topbar: React.FC<TopbarProps> = ({
   activeSection,
-  onOpenMobileMenu,
+  navigationOpen,
+  onToggleNavigation,
+  navigationButtonRef,
   pageAction,
 }) => {
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -103,18 +107,33 @@ export const Topbar: React.FC<TopbarProps> = ({
   const logout = useAuthStore((s) => s.logout);
   const unreadLabel = unreadCapped ? `${unreadCount}+` : String(unreadCount);
 
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
+
   return (
     <header className="relative z-30 flex h-16 shrink-0 items-center justify-between border-b border-slate-800/80 bg-slate-950/80 px-4 backdrop-blur-md sm:px-6">
-      {/* Left: Mobile hamburger + Breadcrumbs & Title */}
+      {/* Left: Navigation toggle + Breadcrumbs & Title */}
       <div className="flex items-center gap-3">
         <button
+          ref={navigationButtonRef}
           type="button"
-          onClick={onOpenMobileMenu}
-          className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-slate-200 lg:hidden"
-          title="Open navigation"
-          aria-label="Open navigation"
+          onClick={onToggleNavigation}
+          aria-controls="asta-main-navigation"
+          aria-expanded={navigationOpen}
+          className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+          title="Toggle navigation (Ctrl+B)"
+          aria-label={navigationOpen ? 'Close navigation' : 'Open navigation'}
         >
-          <Menu className="h-5 w-5" />
+          {navigationOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
 
         <div className="flex flex-col">
@@ -210,11 +229,10 @@ export const Topbar: React.FC<TopbarProps> = ({
           {profileDropdownOpen && (
             <div className="absolute right-0 top-12 z-50 w-56 rounded-2xl border border-slate-800 bg-slate-950 p-3 shadow-2xl shadow-black/80">
               <div className="border-b border-slate-800/80 pb-2.5">
-                <p className="text-xs font-semibold text-white">{user.name}</p>
-                <p className="text-[11px] text-slate-400 font-mono">{user.email}</p>
-                <div className="mt-1.5 flex items-center gap-1 text-[10px] text-emerald-400">
+                <p className="text-xs font-semibold text-white">Account</p>
+                <div className="mt-1.5 flex items-center gap-1 text-xs text-emerald-300">
                   <UserCheck className="h-3 w-3" />
-                  <span>{user.role}</span>
+                      <span>Signed in · {user.role}</span>
                 </div>
               </div>
 

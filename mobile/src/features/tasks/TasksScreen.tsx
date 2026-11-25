@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   ScrollView,
   Pressable,
 } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
 import { useTheme } from '../../theme/themeContext';
 import { useTasks } from '../../hooks/useTasksContext';
 import { useNavigation } from '../../navigation/NavigationContext';
@@ -14,6 +15,15 @@ import { TaskCard } from '../../components/tasks/TaskCard';
 import { TaskCategory, TaskFilter, TaskSortOption, LocalTask } from '../../types/task';
 import { Icon } from '../../components/common/Icon';
 import { formatLocalDate } from '../../utils/dateUtils';
+import { groupMobileCompletedTasks, pageMobileOlderTasks, MobileCompletionGroupKey } from '../../utils/completedTaskGroups';
+
+const GROUPS: { key: MobileCompletionGroupKey; label: string }[] = [
+  { key: 'today', label: 'Completed today' },
+  { key: 'yesterday', label: 'Yesterday' },
+  { key: 'thisWeek', label: 'Earlier this week' },
+  { key: 'older', label: 'Older' },
+];
+const GROUP_STATE_KEY = 'asta.mobile.task-completion-groups.v1';
 
 const FILTERS: { id: TaskFilter; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -39,12 +49,28 @@ const CATEGORIES: { id: TaskCategory | 'all'; label: string }[] = [
 export const TasksScreen: React.FC = () => {
   const { colors, borderRadius, spacing } = useTheme();
   const { tasks, toggleTask } = useTasks();
-  const { openModal } = useNavigation();
+  const { openModal, switchTab } = useNavigation();
 
   const [activeFilter, setActiveFilter] = useState<TaskFilter>('all');
   const [selectedCategory, setSelectedCategory] = useState<TaskCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOption, setSortOption] = useState<TaskSortOption>('created_at');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<MobileCompletionGroupKey, boolean>>({ today: false, yesterday: true, thisWeek: true, older: true });
+  const [olderVisibleCount, setOlderVisibleCount] = useState(10);
+
+  useEffect(() => {
+    SecureStore.getItemAsync(GROUP_STATE_KEY).then((stored) => {
+      if (stored) setCollapsedGroups((current) => ({ ...current, ...JSON.parse(stored) }));
+    }).catch(() => {});
+  }, []);
+
+  const toggleGroup = (key: MobileCompletionGroupKey) => {
+    setCollapsedGroups((current) => {
+      const next = { ...current, [key]: !current[key] };
+      SecureStore.setItemAsync(GROUP_STATE_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  };
 
   const todayStr = formatLocalDate();
 
@@ -105,6 +131,19 @@ export const TasksScreen: React.FC = () => {
     return result;
   }, [tasks, activeFilter, selectedCategory, searchQuery, sortOption, todayStr]);
 
+  const isCompleted = (task: LocalTask) => task.is_completed || task.status === 'completed';
+  const activeTasks = useMemo(() => filteredTasks.filter((task) => !isCompleted(task) && task.status !== 'cancelled').sort((a, b) => {
+    if (!a.due_date && b.due_date) return 1;
+    if (a.due_date && !b.due_date) return -1;
+    const due = (a.due_date || '').localeCompare(b.due_date || '');
+    if (due) return due;
+    const order = { urgent: 4, high: 3, medium: 2, low: 1 };
+    return order[b.priority] - order[a.priority];
+  }), [filteredTasks]);
+  const completedTasks = useMemo(() => filteredTasks.filter(isCompleted), [filteredTasks]);
+  const completionGroups = useMemo(() => groupMobileCompletedTasks(completedTasks), [completedTasks]);
+  useEffect(() => setOlderVisibleCount(10), [activeFilter, searchQuery, selectedCategory]);
+
   const cycleSort = () => {
     const opts: TaskSortOption[] = ['created_at', 'due_date', 'priority', 'title'];
     const idx = opts.indexOf(sortOption);
@@ -124,21 +163,33 @@ export const TasksScreen: React.FC = () => {
       <View style={[styles.headerArea, { paddingHorizontal: spacing.lg, paddingTop: spacing.md }]}>
         <View style={styles.titleRow}>
           <Text style={[styles.screenTitle, { color: colors.textPrimary }]}>Tasks</Text>
-          <Pressable
-            onPress={cycleSort}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={`Sort tasks by ${sortLabels[sortOption]}`}
-            style={[
-              styles.sortBtn,
-              { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.sm },
-            ]}
-          >
-            <Icon name="sort" size={13} color={colors.textSecondary} />
-            <Text style={[styles.sortBtnText, { color: colors.textSecondary }]}>
-              {sortLabels[sortOption]}
-            </Text>
-          </Pressable>
+          <View style={styles.headerActions}>
+            <Pressable
+              onPress={cycleSort}
+              accessibilityRole="button"
+              accessibilityLabel={`Sort tasks by ${sortLabels[sortOption]}`}
+              style={[
+                styles.sortBtn,
+                { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.sm },
+              ]}
+            >
+              <Icon name="sort" size={14} color={colors.textSecondary} />
+              <Text style={[styles.sortBtnText, { color: colors.textSecondary }]}>
+                {sortLabels[sortOption]}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => switchTab('profile')}
+              accessibilityRole="button"
+              accessibilityLabel="Open settings and profile"
+              style={({ pressed }) => [
+                styles.settingsBtn,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, borderRadius: borderRadius.sm, opacity: pressed ? 0.75 : 1 },
+              ]}
+            >
+              <Icon name="settings" size={17} color={colors.textSecondary} />
+            </Pressable>
+          </View>
         </View>
 
         {/* Search Input */}
@@ -253,7 +304,32 @@ export const TasksScreen: React.FC = () => {
           </Text>
         </View>
 
-        {filteredTasks.length === 0 ? (
+        {(activeFilter === 'all' || activeFilter === 'completed') ? (
+          <>
+            {activeFilter === 'all' && (activeTasks.length > 0 ? activeTasks.map((task) => <TaskCard key={task.local_id} task={task} onToggle={toggleTask} />) : (
+              <View style={[styles.caughtUp, { borderColor: colors.border, backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.md }]}>
+                <Text style={[styles.countLabel, { color: colors.textSecondary }]}>All caught up</Text>
+                <Pressable onPress={() => openModal({ type: 'create_task' })} accessibilityRole="button" style={[styles.newTaskLink, { backgroundColor: colors.accent, borderRadius: borderRadius.sm }]}><Text style={styles.createBtnText}>＋ New Task</Text></Pressable>
+              </View>
+            ))}
+            {GROUPS.map(({ key, label }) => {
+              const groupTasks = completionGroups[key];
+              if (!groupTasks.length) return null;
+              const expanded = !collapsedGroups[key];
+              const visibleTasks = key === 'older' ? pageMobileOlderTasks(groupTasks, olderVisibleCount) : groupTasks;
+              return <View key={key} style={styles.completionGroup}>
+                <Pressable onPress={() => toggleGroup(key)} accessibilityRole="button" accessibilityState={{ expanded }} style={[styles.groupHeader, { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: borderRadius.md }]}>
+                  <Text style={[styles.groupTitle, { color: colors.textPrimary }]}>{expanded ? '⌄' : '›'}  {label} ({groupTasks.length})</Text>
+                </Pressable>
+                {expanded && <View style={styles.groupTasks}>
+                  {visibleTasks.map((task) => <TaskCard key={task.local_id} task={task} onToggle={toggleTask} />)}
+                  {key === 'older' && visibleTasks.length < groupTasks.length && <Pressable onPress={() => setOlderVisibleCount((count) => Math.min(count + 10, groupTasks.length))} accessibilityRole="button" style={[styles.showMore, { borderColor: colors.border, backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.md }]}><Text style={[styles.showMoreText, { color: colors.accentLight }]}>Show 10 more</Text></Pressable>}
+                  {key === 'older' && olderVisibleCount > 10 && <Pressable onPress={() => setOlderVisibleCount(10)} accessibilityRole="button" style={styles.showLess}><Text style={[styles.showMoreText, { color: colors.textSecondary }]}>Show less</Text></Pressable>}
+                </View>}
+              </View>;
+            })}
+          </>
+        ) : filteredTasks.length === 0 ? (
           <View
             style={[
               styles.emptyCard,
@@ -302,8 +378,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 12,
     marginBottom: 12,
   },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   screenTitle: {
     fontSize: 26,
     fontWeight: '900',
@@ -312,9 +390,18 @@ const styles = StyleSheet.create({
   sortBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    minHeight: 44,
+    minWidth: 88,
+    paddingHorizontal: 12,
+  },
+  settingsBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
   },
   sortBtnText: {
     fontSize: 11,
@@ -414,4 +501,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
   },
+  caughtUp: {
+    minHeight: 54,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    marginBottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  newTaskLink: { paddingHorizontal: 12, paddingVertical: 9 },
+  completionGroup: { marginTop: 10 },
+  groupHeader: { minHeight: 48, borderWidth: 1, justifyContent: 'center', paddingHorizontal: 14 },
+  groupTitle: { fontSize: 13, fontWeight: '800' },
+  groupTasks: { paddingTop: 10 },
+  showMore: { minHeight: 48, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
+  showMoreText: { fontSize: 13, fontWeight: '800' },
+  showLess: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
 });

@@ -36,7 +36,7 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export function isRecurrenceFrequency(
   value: unknown
 ): value is RecurrenceFrequency {
-  return value === 'daily' || value === 'weekly' || value === 'monthly';
+  return value === 'daily' || value === 'weekly' || value === 'monthly' || value === 'yearly' || value === 'custom';
 }
 
 export function isValidIsoDate(value: string): boolean {
@@ -97,6 +97,8 @@ export function formatFrequency(
   if (count === 1) {
     if (frequency === 'daily') return 'Daily';
     if (frequency === 'weekly') return 'Weekly';
+    if (frequency === 'yearly') return 'Yearly';
+    if (frequency === 'custom') return 'Every day';
     return 'Monthly';
   }
 
@@ -105,7 +107,7 @@ export function formatFrequency(
       ? 'day'
       : frequency === 'weekly'
         ? 'week'
-        : 'month';
+        : frequency === 'yearly' ? 'year' : frequency === 'custom' ? 'day' : 'month';
 
   return `Every ${count} ${unit}s`;
 }
@@ -113,6 +115,8 @@ export function formatFrequency(
 export function formatIntervalUnit(frequency: RecurrenceFrequency): string {
   if (frequency === 'daily') return 'day(s)';
   if (frequency === 'weekly') return 'week(s)';
+  if (frequency === 'yearly') return 'year(s)';
+  if (frequency === 'custom') return 'day(s)';
   return 'month(s)';
 }
 
@@ -360,6 +364,9 @@ export function mapRecurrenceResponse(rule: RecurrenceResponse): RecurrenceRule 
   return {
     id: rule.id,
     taskId: rule.task_id,
+    title: rule.title ?? null,
+    notes: rule.notes ?? null,
+    priority: rule.priority,
     frequency: rule.frequency,
     interval: rule.interval,
     weekdays: normaliseWeekdays(rule.weekdays ?? []),
@@ -394,9 +401,10 @@ export interface ResolvedTaskTitle {
 
 /** Resolve an occurrence's linked task title from the loaded task list. */
 export function resolveTaskTitle(
-  taskId: number,
+  taskId: number | null,
   tasks: readonly TaskItem[]
 ): ResolvedTaskTitle {
+  if (taskId === null) return { title: 'Standalone template', missing: false };
   const task = tasks.find(
     (candidate) =>
       candidate.backendId === taskId || candidate.id === String(taskId)
