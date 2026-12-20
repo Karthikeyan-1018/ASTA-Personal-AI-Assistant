@@ -2,25 +2,26 @@
   "name": "asta-mobile",
   "version": "1.0.5",
   "private": true,
-  "main": "expo/AppEntry",
+  "main": "index.js",
   "scripts": {
-    "start": "expo start",
-    "android": "expo run:android",
-    "ios": "expo run:ios",
+    "postinstall": "node scripts/patch-native-android-dependencies.cjs",
+    "start": "react-native start --port 8090",
+    "android": "react-native run-android --port 8090 --appId com.asta.mobile.dev",
     "typecheck": "tsc --noEmit",
-    "export": "expo export -p android",
-    "prebuild": "expo prebuild --platform android --no-install",
-    "build:apk": "eas build --platform android --profile preview",
-    "build:apk-local": "cd android && gradlew.bat assembleRelease"
+    "build:apk": "cd android && gradlew.bat assembleRelease",
+    "build:apk-debug": "cd android && gradlew.bat assembleDebug -PreactNativeArchitectures=arm64-v8a"
   },
   "dependencies": {
+    "@notifee/react-native": "9.1.8",
+    "@react-native-community/cli": "21.1.2",
+    "@react-native-community/cli-platform-android": "21.1.2",
     "@react-native-community/datetimepicker": "^9.2.1",
-    "expo": "~58.0.19",
-    "expo-notifications": "~58.1.9",
-    "expo-secure-store": "~58.0.3",
-    "expo-sqlite": "~58.0.18",
+    "@react-native/babel-preset": "0.88.1",
+    "@react-native/metro-config": "0.88.1",
     "react": "19.3.0",
-    "react-native": "0.88.1"
+    "react-native": "0.88.1",
+    "react-native-keychain": "11.0.0",
+    "react-native-sqlite-storage": "6.0.1"
   },
   "devDependencies": {
     "@types/react": "~19.3.0",

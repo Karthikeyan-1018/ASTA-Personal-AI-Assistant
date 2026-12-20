@@ -16,7 +16,6 @@ ASTA Mobile is built with a **local-first, offline-resilient architecture**:
 ```
 C:\Asta\mobile\
   ├── android/                 # Native Android project with Gradle wrapper
-  ├── dist/                    # Compiled Android Hermes bytecode bundle (1.8MB)
   ├── src/
   │   ├── api/
   │   │   └── apiClient.ts     # ASTA laptop REST client (Auth, /api/tasks/)
@@ -24,7 +23,7 @@ C:\Asta\mobile\
   │   │   ├── common/          # Header, Icon, Badge, ProgressRing, FAB
   │   │   └── tasks/           # TaskCard, TaskFormBottomSheet, TaskDetailsModal
   │   ├── database/
-  │   │   ├── db.ts            # Expo SQLite database & migrations
+  │   │   ├── db.ts            # Native SQLite database & migrations
   │   │   ├── taskRepository.ts # Task persistence, CRUD, filtering & sorting
   │   │   ├── notesRepository.ts# Notes persistence & pin toggling
   │   │   └── focusRepository.ts# Focus session history & stats
@@ -60,8 +59,6 @@ C:\Asta\mobile\
   │   └── utils/
   │       └── dateUtils.ts
   ├── App.tsx                  # App entry point
-  ├── app.json                 # Expo configuration
-  ├── eas.json                 # EAS APK preview build profile
   └── package.json
 ```
 
@@ -190,40 +187,40 @@ CREATE TABLE focus_sessions (
 
 ## 4. Running & Building the Application
 
-### Running with Expo Go
-1. Start the Expo development server:
+### Running on an Android phone
+1. Enable **USB debugging** in Developer options and connect the phone by USB.
+2. In PowerShell, add Android SDK `platform-tools` to this window's `PATH` and get the phone serial:
    ```powershell
-   cd C:\Asta\mobile
-   npm start
+   $env:Path = "$env:LOCALAPPDATA\Android\Sdk\platform-tools;$env:Path"
+   adb devices
    ```
-2. Scan the terminal QR code with the **Expo Go** app on your Android phone.
+3. Open `C:\Asta\mobile\android` in Android Studio, sync Gradle, select the device and press Run. The debug build bundles `index.js` and the shared `src/App.tsx` into the APK. It can launch without Metro. Run again after changing JavaScript or TypeScript to rebuild the bundle.
 
-### Exporting the Standalone Android Hermes Bundle
-The mobile application has been bundled and verified:
+For command-line installation, use the following from PowerShell:
+
 ```powershell
 cd C:\Asta\mobile
-npm run export
+$env:Path = "$env:LOCALAPPDATA\Android\Sdk\platform-tools;$env:Path"
+$serial = 'PASTE_PHONE_SERIAL_HERE'
+npm run android -- --device $serial --no-packager
 ```
-This compiles 660 JavaScript and asset modules into the standalone Android Hermes bytecode file located at `dist/_expo/static/js/android/`.
 
-### Generating the Installable Android APK
+The debug app ID is `com.asta.mobile.dev`. For laptop sync over USB, also run `adb -s $serial reverse tcp:8443 tcp:8443` and set the mobile server URL to `https://localhost:8443`. Keep the ASTA sync server running on the laptop. The CA certificate must be installed on the phone.
 
-#### Method A: EAS Build (Recommended for Cloud Build)
-With an Expo account, generate a standalone APK directly in the cloud:
+### Building Android APKs
+Build an ARM64 debug APK for current Android phones. It installs as `com.asta.mobile.dev`, beside a signed production copy:
 ```powershell
 cd C:\Asta\mobile
-npx eas-cli login
+npm run build:apk-debug
+```
+
+Build a release APK:
+```powershell
+cd C:\Asta\mobile
 npm run build:apk
 ```
-`eas.json` is already configured with `"buildType": "apk"` under the `preview` profile. EAS will compile the project and provide a direct download link and QR code to install the APK on any Android phone.
-
-#### Method B: Local Gradle APK Build
-If an Android SDK is installed on the machine:
-```powershell
-cd C:\Asta\mobile
-npm run prebuild
-cd android
-.\gradlew.bat assembleRelease
-```
-The compiled release APK will be located at:
+The release APK will be located at:
 `C:\Asta\mobile\android\app\build\outputs\apk\release\app-release.apk`
+# Local planning features
+
+See [Local planning on Android](LOCAL_PLANNING.md) for focus, scheduling, repeats, notifications, widgets, and device calendar setup.
