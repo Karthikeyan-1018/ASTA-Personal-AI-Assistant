@@ -1,5 +1,3 @@
-import * as SecureStore from 'expo-secure-store';
-
 export const TOKEN_STORAGE_KEY = 'asta.mobile.access-token';
 export const URL_STORAGE_KEY = 'asta.mobile.server-url';
 export const USER_STORAGE_KEY = 'asta.mobile.username';

@@ -1,3 +1,5 @@
 <resources>
   <string name="app_name">Asta</string>
+  <string name="widget_name">ASTA Today</string>
+  <string name="widget_description">Today’s tasks and progress</string>
 </resources>

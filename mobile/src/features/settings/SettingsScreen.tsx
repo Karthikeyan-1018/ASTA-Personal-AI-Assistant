@@ -9,7 +9,10 @@ import {
   Alert,
   Switch,
 } from 'react-native';
-import { useTheme } from '../../theme/themeContext';
+import { ThemeMode, useTheme } from '../../theme/themeContext';
+import { WorkHoursSettings } from '../../components/WorkHoursSettings';
+import { PlannerNotificationSettings } from '../../components/PlannerNotificationSettings';
+import { accentOptions, darkColors, lightColors, AccentName } from '../../theme/colors';
 import { useTasks } from '../../hooks/useTasksContext';
 import { useNavigation } from '../../navigation/NavigationContext';
 import { syncService } from '../../sync/syncService';
@@ -18,7 +21,33 @@ import { Icon } from '../../components/common/Icon';
 import { formatFriendlyDate } from '../../utils/dateUtils';
 
 export const SettingsScreen: React.FC = () => {
-  const { colors, borderRadius, spacing, mode, setMode } = useTheme();
+  const { colors, borderRadius, spacing, mode, setMode, accent, setAccent, isDark } = useTheme();
+  const [accentError, setAccentError] = useState('');
+  const [accentSaving, setAccentSaving] = useState(false);
+  const [modeSaving, setModeSaving] = useState(false);
+  const [modeError, setModeError] = useState('');
+  const chooseMode = async (next: ThemeMode) => {
+    setModeSaving(true);
+    setModeError('');
+    try {
+      await setMode(next);
+    } catch {
+      setModeError('Could not save the theme. Please try again.');
+    } finally {
+      setModeSaving(false);
+    }
+  };
+  const chooseAccent = async (next: AccentName) => {
+    setAccentSaving(true);
+    setAccentError('');
+    try {
+      await setAccent(next);
+    } catch {
+      setAccentError('Could not save the accent. Please try again.');
+    } finally {
+      setAccentSaving(false);
+    }
+  };
   const { syncStatus, triggerSync, tasks } = useTasks();
   const { openModal } = useNavigation();
 
@@ -344,6 +373,8 @@ export const SettingsScreen: React.FC = () => {
         </View>
       </View>
 
+      <WorkHoursSettings />
+      <PlannerNotificationSettings />
       {/* App Appearance & Theme Selection */}
       <View style={{ paddingHorizontal: spacing.lg, marginTop: 20 }}>
         <Text style={[styles.sectionHeading, { color: colors.textSecondary }]}>APPEARANCE</Text>
@@ -363,7 +394,9 @@ export const SettingsScreen: React.FC = () => {
               return (
                 <Pressable
                   key={t}
-                  onPress={() => setMode(t)}
+                  onPress={() => void chooseMode(t)}
+                  disabled={modeSaving}
+                  accessibilityState={{ selected: isSelected, disabled: modeSaving }}
                   style={[
                     styles.themeOption,
                     {
@@ -384,6 +417,26 @@ export const SettingsScreen: React.FC = () => {
               );
             })}
           </View>
+          {modeSaving || modeError ? <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary }}>
+            {modeSaving ? 'Saving…' : modeError}
+          </Text> : null}
+          <Text style={[styles.themeOptionText, { color: colors.textSecondary, marginTop: spacing.lg }]}>Accent color</Text>
+          <View style={[styles.themeRow, { marginTop: spacing.sm, flexWrap: 'wrap' }]}>
+            {accentOptions.map((option) => (
+              <Pressable key={option.name} accessibilityRole="button"
+                accessibilityState={{ selected: accent === option.name, disabled: accentSaving }}
+                disabled={accentSaving} onPress={() => void chooseAccent(option.name)}
+                style={[styles.accentOption, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.sm,
+                  borderWidth: 1, borderColor: accent === option.name ? colors.textPrimary : colors.border }]}>
+                <View style={{ width: 14, height: 14, borderRadius: borderRadius.full,
+                  backgroundColor: (isDark ? darkColors : lightColors)[option.token] }} />
+                <Text style={[styles.themeOptionText, { color: colors.textPrimary }]}>{option.name}</Text>
+              </Pressable>
+            ))}
+          </View>
+          {accentSaving || accentError ? <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary, marginTop: spacing.sm }}>
+            {accentSaving ? 'Saving…' : accentError}
+          </Text> : null}
         </View>
       </View>
 
@@ -488,9 +541,9 @@ export const SettingsScreen: React.FC = () => {
             },
           ]}
         >
-          <Text style={[styles.storageText, { color: colors.textSecondary }]}>Engine: Expo SQLite WAL database</Text>
+          <Text style={[styles.storageText, { color: colors.textSecondary }]}>Engine: SQLite WAL local database</Text>
           <Text style={[styles.storageText, { color: colors.textSecondary }]}>
-            Tokens: Encrypted with Android SecureStore
+            Tokens: Protected with Android Keystore
           </Text>
         </View>
 
@@ -691,6 +744,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     alignItems: 'center',
   },
+  accentOption: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 9 },
   themeOptionText: {
     fontSize: 12,
     fontWeight: '700',

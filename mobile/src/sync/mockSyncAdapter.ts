@@ -20,7 +20,7 @@ export class MockSyncAdapter {
 
   static async executeMockSync(): Promise<MockSyncResult> {
     // 1. Simulate network transit
-    await new Promise((resolve) => setTimeout(resolve, this.simulatedLatencyMs));
+    await new Promise<void>((resolve) => setTimeout(resolve, this.simulatedLatencyMs));
 
     if (this.shouldFailNext) {
       this.shouldFailNext = false;

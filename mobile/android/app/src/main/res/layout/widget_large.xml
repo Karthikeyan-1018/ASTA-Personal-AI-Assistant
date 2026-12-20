@@ -1,0 +1,13 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent" android:layout_height="match_parent"
+  android:orientation="vertical" android:padding="10dp" android:background="@drawable/widget_background">
+  <include layout="@layout/widget_header"/>
+  <include layout="@layout/widget_progress"/>
+  <TextView android:id="@+id/widget_state" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:padding="6dp" android:textColor="@color/widget_secondary" android:textSize="13sp" android:visibility="gone"/>
+  <ListView android:id="@+id/widget_list" android:layout_width="match_parent" android:layout_height="0dp"
+    android:layout_weight="1" android:divider="@android:color/transparent" android:dividerHeight="2dp"/>
+  <include layout="@layout/widget_footer"/>
+  <TextView android:id="@+id/widget_updated" android:layout_width="wrap_content" android:layout_height="wrap_content"
+    android:textColor="@color/widget_muted" android:textSize="10sp"/>
+</LinearLayout>

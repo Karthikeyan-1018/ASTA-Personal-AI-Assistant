@@ -1,0 +1,11 @@
+<resources>
+  <color name="widget_surface">#12151E</color>
+  <color name="widget_text">#F8FAFC</color>
+  <color name="widget_secondary">#B8C2D3</color>
+  <color name="widget_muted">#64748B</color>
+  <color name="widget_accent">#6366F1</color>
+  <color name="widget_accent_light">#818CF8</color>
+  <color name="widget_low">#10B981</color>
+  <color name="widget_high">#F59E0B</color>
+  <color name="widget_urgent">#EF4444</color>
+</resources>

@@ -128,6 +128,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onToggle, onPress }) =
         <View style={styles.metaRow}>
           <Badge type="category" category={task.category} />
           <Badge type="priority" priority={task.priority} />
+          {task.tags.map((tag, index) => (
+            <View key={`${tag}-${index}`} style={[styles.tagBadge, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.xs }]}>
+              <Text numberOfLines={1} style={[styles.tagText, { color: colors.textSecondary }]}>#{tag}</Text>
+            </View>
+          ))}
 
           {completionLabel ? (
             <View accessibilityLabel={`${completionLabel}. Full timestamp ${completionDate.toISOString()}`} style={[styles.dueBadge, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.xs }]}>
@@ -142,6 +147,13 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onToggle, onPress }) =
             </View>
           ) : null}
 
+          {task.scheduled_start && !isCompleted ? (
+            <View style={[styles.dueBadge, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.xs }]}>
+              <Text style={[styles.dueText, { color: colors.accentLight }]}>
+                Scheduled {new Date(task.scheduled_start).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+              </Text>
+            </View>
+          ) : null}
           {isOverdue ? (
             <Badge
               type="custom"
@@ -245,6 +257,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 3,
   },
+  tagBadge: { maxWidth: 150, paddingHorizontal: 7, paddingVertical: 3 },
+  tagText: { fontSize: 10, fontWeight: '600' },
   dueText: {
     fontSize: 10,
     fontWeight: '600',

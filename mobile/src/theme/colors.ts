@@ -54,6 +54,25 @@ export interface ThemeColors {
   syncFailed: string;
 }
 
+export const accentOptions = [
+  { name: 'Indigo', token: 'accent' },
+  { name: 'Blue', token: 'categoryCollege' },
+  { name: 'Purple', token: 'categoryProjects' },
+  { name: 'Teal', token: 'categoryLearning' },
+  { name: 'Rose', token: 'categoryExams' },
+] as const;
+
+export type AccentName = typeof accentOptions[number]['name'];
+
+export function withAccent(base: ThemeColors, name: AccentName): ThemeColors {
+  if (name === 'Indigo') return base;
+  const option = accentOptions.find((item) => item.name === name);
+  const color = option ? base[option.token] : base.accent;
+  const fill = option ? lightColors[option.token] : base.accent;
+  return { ...base, accent: fill, accentLight: color, accentGradientStart: fill,
+    accentGradientEnd: fill, tabBarActive: color };
+}
+
 export const darkColors: ThemeColors = {
   isDark: true,
   background: '#0B0D13',

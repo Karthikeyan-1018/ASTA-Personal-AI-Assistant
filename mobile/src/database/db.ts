@@ -1,17 +1,25 @@
-import * as SQLite from 'expo-sqlite';
+import { openNativeDatabase, SqlDatabase } from './nativeSqlite';
 import { LocalTask, TaskCategory, TaskPriority, TaskStatus, SyncState, SubTask } from '../types/task';
 import { SyncQueueItem, SyncOperation, SyncEntityType } from '../types/sync';
 import { LocalNote } from '../types/notes';
 import { FocusSession } from '../types/focus';
 
-let dbInstance: SQLite.SQLiteDatabase | null = null;
+let dbInstance: SqlDatabase | null = null;
+let dbInitialization: Promise<SqlDatabase> | null = null;
 
-export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
-  if (dbInstance) {
-    return dbInstance;
+export async function getDatabase(): Promise<SqlDatabase> {
+  if (dbInstance) return dbInstance;
+  if (!dbInitialization) {
+    dbInitialization = initializeDatabase().catch((error) => {
+      dbInitialization = null;
+      throw error;
+    });
   }
+  return dbInitialization;
+}
 
-  const db = await SQLite.openDatabaseAsync('asta-mobile.db');
+async function initializeDatabase(): Promise<SqlDatabase> {
+  const db = openNativeDatabase();
   await db.execAsync('PRAGMA journal_mode = WAL;');
 
   // 1. Create mobile_tasks table with rich schema
@@ -47,6 +55,9 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   const tableInfo = await db.getAllAsync<{ name: string }>('PRAGMA table_info(mobile_tasks)');
   const existingCols = new Set(tableInfo.map((col) => col.name));
 
+  if (!existingCols.has('priority')) {
+    await db.execAsync("ALTER TABLE mobile_tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium';");
+  }
   if (!existingCols.has('is_completed')) {
     await db.execAsync('ALTER TABLE mobile_tasks ADD COLUMN is_completed INTEGER NOT NULL DEFAULT 0;');
   }
@@ -88,9 +99,8 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
     !/['\"]pending_sync['\"]/i.test(taskTableDefinition.sql);
 
   if (legacySyncStateConstraint) {
-    await db.withTransactionAsync(async () => {
-      await db.execAsync('ALTER TABLE mobile_tasks RENAME TO mobile_tasks_legacy;');
-      await db.execAsync(`
+    await db.transactionAsync(`
+      ALTER TABLE mobile_tasks RENAME TO mobile_tasks_legacy;
         CREATE TABLE mobile_tasks (
           local_id TEXT PRIMARY KEY NOT NULL,
           server_id INTEGER UNIQUE,
@@ -134,8 +144,7 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         CREATE INDEX IF NOT EXISTS ix_mobile_tasks_status ON mobile_tasks(status);
         CREATE INDEX IF NOT EXISTS ix_mobile_tasks_due ON mobile_tasks(due_date);
         CREATE INDEX IF NOT EXISTS ix_mobile_tasks_sync ON mobile_tasks(sync_state);
-      `);
-    });
+    `);
   }
 
   // 2. Create sync_queue table
@@ -183,7 +192,49 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
     );
     CREATE INDEX IF NOT EXISTS ix_focus_sessions_completed ON focus_sessions(completed_at DESC);
   `);
+  const focusColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(focus_sessions)');
+  if (!focusColumns.some((column) => column.name === 'started_at')) {
+    await db.execAsync('ALTER TABLE focus_sessions ADD COLUMN started_at TEXT;');
+  }
 
+  await db.execAsync(`
+    CREATE TABLE IF NOT EXISTS task_local_details (
+      task_id TEXT PRIMARY KEY NOT NULL,
+      scheduled_start TEXT,
+      scheduled_end TEXT,
+      repeat_json TEXT,
+      series_id TEXT,
+      generated_from TEXT UNIQUE,
+      next_generated INTEGER NOT NULL DEFAULT 0,
+      external_event_id TEXT
+    );
+    CREATE TABLE IF NOT EXISTS local_calendar_events (
+      id TEXT PRIMARY KEY NOT NULL,
+      external_id TEXT UNIQUE,
+      title TEXT NOT NULL,
+      start_at TEXT NOT NULL,
+      end_at TEXT NOT NULL,
+      calendar_name TEXT
+    );
+    CREATE TABLE IF NOT EXISTS task_templates (
+      id TEXT PRIMARY KEY NOT NULL,
+      payload_json TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS calendar_exports (
+      task_id TEXT NOT NULL,
+      calendar_id TEXT NOT NULL,
+      event_id TEXT NOT NULL,
+      PRIMARY KEY (task_id, calendar_id)
+    );
+    CREATE TABLE IF NOT EXISTS mobile_settings (
+      key TEXT PRIMARY KEY NOT NULL,
+      value TEXT NOT NULL
+    );
+  `);
+  const detailColumns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(task_local_details)');
+  if (!detailColumns.some((column) => column.name === 'next_generated')) {
+    await db.execAsync('ALTER TABLE task_local_details ADD COLUMN next_generated INTEGER NOT NULL DEFAULT 0;');
+  }
   dbInstance = db;
   return db;
 }

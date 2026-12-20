@@ -1,0 +1,9 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+  android:gravity="center_vertical">
+  <ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleHorizontal"
+    android:layout_width="0dp" android:layout_weight="1" android:layout_height="8dp"
+    android:progressDrawable="@drawable/widget_progress_drawable"/>
+  <TextView android:id="@+id/widget_progress_text" android:layout_width="wrap_content" android:layout_height="wrap_content"
+    android:paddingStart="8dp" android:text="Loading…" android:textColor="@color/widget_secondary" android:textSize="12sp"/>
+</LinearLayout>

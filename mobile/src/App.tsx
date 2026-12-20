@@ -7,10 +7,15 @@ import {
   Modal,
   Platform,
   Keyboard,
+  AppState,
+  Linking,
+  NativeModules,
 } from 'react-native';
 import { ThemeProvider, useTheme } from './theme/themeContext';
 import { NavigationProvider, useNavigation } from './navigation/NavigationContext';
-import { TasksProvider } from './hooks/useTasksContext';
+import { TasksProvider, useTasks } from './hooks/useTasksContext';
+import { syncPlannerNotifications } from './services/plannerNotifications';
+import { readTimer } from './services/focusTimer';
 import { getDatabase } from './database/db';
 import { BottomTabBar } from './navigation/BottomTabBar';
 import { FloatingActionButton } from './components/common/FloatingActionButton';
@@ -29,8 +34,49 @@ import { RemindersScreen } from './features/reminders/RemindersScreen';
 
 function MainAppShell() {
   const { colors, isDark } = useTheme();
-  const { currentTab, activeModal, closeModal } = useNavigation();
+  const { currentTab, activeModal, closeModal, openModal, switchTab } = useNavigation();
+  const { tasks, isLoading, refreshTasks, syncStatus } = useTasks();
+  useEffect(() => {
+    if (Platform.OS === 'android' && !isLoading) NativeModules.AstaMobile?.setWidgetSignedIn(syncStatus.isAuthenticated);
+  }, [isLoading, syncStatus.isAuthenticated]);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') void refreshTasks(); });
+    return () => sub.remove();
+  }, [refreshTasks]);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const recover = () => { void readTimer().catch(() => {}); };
+    recover();
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') recover(); });
+    const interval = setInterval(recover, 10000);
+    return () => { sub.remove(); clearInterval(interval); };
+  }, []);
+  useEffect(() => {
+    if (isLoading) return;
+    const update = () => {
+      if (Platform.OS === 'android') NativeModules.AstaMobile?.refreshWidget();
+      void syncPlannerNotifications(tasks).catch(() => {});
+    };
+    update();
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') update(); });
+    return () => sub.remove();
+  }, [tasks, isLoading]);
+  useEffect(() => {
+    const route = (url: string | null | undefined) => {
+      if (url === 'asta://home') { closeModal(); switchTab('home'); }
+      else if (url === 'asta://focus') { switchTab('home'); openModal({ type: 'focus_mode' }); }
+      else if (url === 'asta://ask') { closeModal(); switchTab('asta'); }
+      else if (url === 'asta://create') { switchTab('tasks'); openModal({ type: 'create_task' }); }
+      else if (url === 'asta://tasks') { closeModal(); switchTab('tasks'); }
+      else if (url?.startsWith('asta://task/')) {
+        try { switchTab('tasks'); openModal({ type: 'task_details', taskId: decodeURIComponent(url.slice('asta://task/'.length)) }); } catch { }
+      }
+    };
+    void Linking.getInitialURL().then(route).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => route(url));
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -87,6 +133,7 @@ function MainAppShell() {
           onClose={closeModal}
           initialDate={activeModal?.type === 'create_task' ? activeModal.initialDate : undefined}
           initialCategory={activeModal?.type === 'create_task' ? activeModal.initialCategory : undefined}
+          focusDueDate={activeModal?.type === 'create_task' && activeModal.focusDueDate}
         />
 
         {/* 2. Task Details & Subtasks Modal */}
@@ -107,10 +154,9 @@ function MainAppShell() {
           animationType="slide"
           onRequestClose={closeModal}
         >
-          <FocusScreen
-            initialTaskId={activeModal?.type === 'focus_mode' ? activeModal.taskId : undefined}
-            onClose={closeModal}
-          />
+          {activeModal?.type === 'focus_mode' && (
+            <FocusScreen initialTaskId={activeModal.taskId} onClose={closeModal} />
+          )}
         </Modal>
 
         {/* 4. Notes Modal */}
@@ -128,7 +174,7 @@ function MainAppShell() {
           animationType="slide"
           onRequestClose={closeModal}
         >
-          <AnalyticsScreen onClose={closeModal} />
+          {activeModal?.type === 'analytics' && <AnalyticsScreen onClose={closeModal} />}
         </Modal>
 
         {/* 6. Reminders Modal */}

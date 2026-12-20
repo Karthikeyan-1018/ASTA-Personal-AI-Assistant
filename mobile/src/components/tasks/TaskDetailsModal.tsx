@@ -16,6 +16,11 @@ import { LocalTask, TaskCategory, TaskPriority, SubTask } from '../../types/task
 import { Badge } from '../common/Badge';
 import { Icon } from '../common/Icon';
 import { formatFriendlyDate } from '../../utils/dateUtils';
+import { isValidTaskDate, isValidTaskTime, parseTaskTags } from '../../utils/taskFields';
+import { getTaskFocusMinutes } from '../../database/focusRepository';
+import { SuggestTime } from './SuggestTime';
+import { RepeatControls } from './RepeatControls';
+import { parseRepeat, updateSeries } from '../../database/taskSeries';
 
 interface TaskDetailsModalProps {
   visible: boolean;
@@ -37,16 +42,29 @@ const CATEGORIES: TaskCategory[] = [
 
 export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, taskId, onClose }) => {
   const { colors, borderRadius, spacing } = useTheme();
-  const { tasks, modifyTask, removeTask, toggleTask } = useTasks();
+  const { tasks, modifyTask, removeTask, toggleTask, refreshTasks } = useTasks();
   const { openModal } = useNavigation();
 
   const task = tasks.find((t) => t.local_id === taskId) || null;
+  const [focusMinutes, setFocusMinutes] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    setFocusMinutes(null);
+    if (visible && taskId) getTaskFocusMinutes(taskId)
+      .then((minutes) => { if (active) setFocusMinutes(minutes); })
+      .catch(() => { if (active) setFocusMinutes(-1); });
+    return () => { active = false; };
+  }, [visible, taskId]);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [category, setCategory] = useState<TaskCategory>('other');
   const [dueDate, setDueDate] = useState('');
+  const [dueTime, setDueTime] = useState('');
+  const [tags, setTags] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
   const [notes, setNotes] = useState('');
   const [subtasks, setSubtasks] = useState<SubTask[]>([]);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
@@ -56,12 +74,21 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
   const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
+    setIsEditing(false);
+    setSaveError('');
+    setIsDeleteConfirmVisible(false);
+    setDeleteError('');
+  }, [visible, taskId]);
+
+  useEffect(() => {
     if (task) {
       setTitle(task.title);
       setDescription(task.description || '');
       setPriority(task.priority);
       setCategory(task.category);
       setDueDate(task.due_date || '');
+      setDueTime(task.due_time || '');
+      setTags(task.tags.join(', '));
       setNotes(task.notes || '');
       setSubtasks(task.subtasks || []);
     }
@@ -76,16 +103,43 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
       Alert.alert('Title required', 'Task title cannot be empty.');
       return;
     }
-    await modifyTask(task.local_id, {
-      title: title.trim(),
-      description: description.trim() || null,
-      priority,
-      category,
-      due_date: dueDate.trim() || null,
-      notes: notes.trim() || null,
-      subtasks,
-    });
-    setIsEditing(false);
+    if (!isValidTaskDate(dueDate.trim()) || !isValidTaskTime(dueTime.trim()) || (dueTime.trim() && !dueDate.trim())) {
+      setSaveError('Enter a valid YYYY-MM-DD date and HH:MM time. A time requires a date.');
+      return;
+    }
+    const scope = task.series_id ? await new Promise<'one' | 'series' | null>((resolve) => {
+      Alert.alert('Apply changes', 'Choose which occurrences to edit.', [
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+        { text: 'This occurrence', onPress: () => resolve('one') },
+        { text: 'Whole series', onPress: () => resolve('series') },
+      ], { cancelable: true, onDismiss: () => resolve(null) });
+    }) : 'one';
+    if (!scope) return;
+    setSaveError('');
+    setIsSaving(true);
+    try {
+      const changes = {
+        title: title.trim(),
+        description: description.trim() || null,
+        priority,
+        category,
+        due_date: dueDate.trim() || null,
+        due_time: dueTime.trim() || null,
+        tags: parseTaskTags(tags),
+        notes: notes.trim() || null,
+        subtasks,
+      };
+      await modifyTask(task.local_id, changes);
+      if (scope === 'series' && task.series_id) {
+        await updateSeries(task.series_id, changes, parseRepeat(task.repeat_json));
+        await refreshTasks();
+      }
+      setIsEditing(false);
+    } catch {
+      setSaveError('Could not save this task. Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleAddSubtask = () => {
@@ -186,6 +240,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
             <View style={styles.headerActions}>
               <Pressable
                 onPress={() => (isEditing ? handleSaveEdits() : setIsEditing(true))}
+                disabled={isSaving}
                 style={[
                   styles.actionButton,
                   {
@@ -200,7 +255,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
                     { color: isEditing ? '#FFFFFF' : colors.textSecondary },
                   ]}
                 >
-                  {isEditing ? 'Save' : 'Edit'}
+                  {isSaving ? 'Saving…' : isEditing ? 'Save' : 'Edit'}
                 </Text>
               </Pressable>
 
@@ -217,6 +272,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
                 <Icon name="close" size={16} color={colors.textSecondary} />
               </Pressable>
             </View>
+
           </View>
 
           <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
@@ -248,6 +304,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
                 {task.title}
               </Text>
             )}
+            {saveError ? <Text accessibilityLiveRegion="polite" style={[styles.bodyText, { color: colors.danger }]}>{saveError}</Text> : null}
 
             {/* Badges Row */}
             <View style={styles.badgesRow}>
@@ -266,7 +323,37 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
               />
             </View>
 
+            {isEditing ? (
+              <>
+                <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>PRIORITY</Text>
+                <View style={[styles.badgesRow, { flexWrap: 'wrap' }]}>
+                  {PRIORITIES.map((value) => (
+                    <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: priority === value }}
+                      onPress={() => setPriority(value)}
+                      style={[styles.actionButton, { backgroundColor: priority === value ? colors.accent : colors.surfaceSubtle,
+                        borderRadius: borderRadius.sm }]}>
+                      <Text style={[styles.actionButtonText, { color: priority === value ? '#FFFFFF' : colors.textSecondary }]}>
+                        {value.charAt(0).toUpperCase() + value.slice(1)}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>TAGS</Text>
+                <TextInput value={tags} onChangeText={setTags} placeholder="Tags, separated by commas"
+                  placeholderTextColor={colors.textMuted}
+                  style={[styles.smallInputEdit, { color: colors.textPrimary, backgroundColor: colors.inputBackground,
+                    borderColor: colors.inputBorder, borderRadius: borderRadius.sm }]} />
+              </>
+            ) : task.tags.length ? (
+              <Text style={[styles.bodyText, { color: colors.textSecondary }]}>Tags: {task.tags.join(', ')}</Text>
+            ) : null}
+
+            {!isEditing && <SuggestTime task={task} />}
+            {!isEditing && <RepeatControls task={task} onClose={onClose} />}
             {/* Quick Focus Action */}
+            <Text style={[styles.bodyText, { color: colors.textSecondary }]}>
+              Focus time · {focusMinutes === null ? 'Loading…' : focusMinutes < 0 ? 'Unavailable' : focusMinutes + ' min'}
+            </Text>
             {!isCompleted ? (
               <Pressable
                 onPress={handleStartFocus}
@@ -321,6 +408,7 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
             {/* Due Date & Time */}
             <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>DEADLINE</Text>
             {isEditing ? (
+              <View style={{ gap: 8 }}>
               <TextInput
                 value={dueDate}
                 onChangeText={setDueDate}
@@ -336,6 +424,11 @@ export const TaskDetailsModal: React.FC<TaskDetailsModalProps> = ({ visible, tas
                   },
                 ]}
               />
+              <TextInput value={dueTime} onChangeText={setDueTime} placeholder="HH:MM (optional)"
+                placeholderTextColor={colors.textMuted} maxLength={5}
+                style={[styles.smallInputEdit, { color: colors.textPrimary, backgroundColor: colors.inputBackground,
+                  borderColor: colors.inputBorder, borderRadius: borderRadius.sm }]} />
+              </View>
             ) : (
               <Text style={[styles.bodyText, { color: colors.textPrimary }]}>
                 {task.due_date ? `◷ ${formatFriendlyDate(task.due_date)}` : 'No deadline set'}

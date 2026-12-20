@@ -1,4 +1,4 @@
-import * as SecureStore from 'expo-secure-store';
+import { secureStorage } from '../services/secureStorage';
 import { getDatabase } from '../database/db';
 import {
   apiClient,
@@ -143,9 +143,9 @@ class SyncService {
   async initCredentials() {
     try {
       const [url, tok, user] = await Promise.all([
-        SecureStore.getItemAsync(URL_STORAGE_KEY),
-        SecureStore.getItemAsync(TOKEN_STORAGE_KEY),
-        SecureStore.getItemAsync(USER_STORAGE_KEY),
+        secureStorage.getItemAsync(URL_STORAGE_KEY),
+        secureStorage.getItemAsync(TOKEN_STORAGE_KEY),
+        secureStorage.getItemAsync(USER_STORAGE_KEY),
       ]);
       this.serverUrl = url || '';
       this.token = tok || null;
@@ -210,10 +210,10 @@ class SyncService {
     this.serverUrl = url;
     this.token = token;
     this.username = username;
-    if (url) await SecureStore.setItemAsync(URL_STORAGE_KEY, url);
-    if (token) await SecureStore.setItemAsync(TOKEN_STORAGE_KEY, token);
-    else await SecureStore.deleteItemAsync(TOKEN_STORAGE_KEY);
-    if (username) await SecureStore.setItemAsync(USER_STORAGE_KEY, username);
+    if (url) await secureStorage.setItemAsync(URL_STORAGE_KEY, url);
+    if (token) await secureStorage.setItemAsync(TOKEN_STORAGE_KEY, token);
+    else await secureStorage.deleteItemAsync(TOKEN_STORAGE_KEY);
+    if (username) await secureStorage.setItemAsync(USER_STORAGE_KEY, username);
     this.notify();
   }
 

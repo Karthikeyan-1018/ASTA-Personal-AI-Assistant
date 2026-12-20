@@ -1,10 +1,13 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   Pressable,
+  Alert,
+  NativeModules,
+  Platform,
 } from 'react-native';
 import { useTheme } from '../../theme/themeContext';
 import { useTasks } from '../../hooks/useTasksContext';
@@ -13,14 +16,29 @@ import { ProgressRing } from '../../components/common/ProgressRing';
 import { TaskCard } from '../../components/tasks/TaskCard';
 import { Icon, IconName } from '../../components/common/Icon';
 import { Header } from '../../components/common/Header';
-import { formatLocalDate } from '../../utils/dateUtils';
+import { formatLocalDate, formatFriendlyDate } from '../../utils/dateUtils';
+import { formatNextDue, getCompletionStreak, getDailyBrief, getNextTask } from '../../utils/dashboardData';
 
 export const DashboardScreen: React.FC = () => {
   const { colors, borderRadius, spacing } = useTheme();
-  const { tasks, toggleTask } = useTasks();
+  const { tasks, toggleTask, isLoading, loadError, refreshTasks } = useTasks();
   const { switchTab, openModal } = useNavigation();
+  const addHomeWidget = async () => {
+    try {
+      const supported = await NativeModules.AstaMobile?.requestHomeWidget();
+      if (!supported) Alert.alert('Add ASTA Today', 'Touch and hold your phone’s home screen, choose Widgets, then find ASTA Today.');
+    } catch {
+      Alert.alert('Widget unavailable', 'Open your home screen’s Widgets menu and look for ASTA Today.');
+    }
+  };
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const interval = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(interval);
+  }, []);
 
-  const todayStr = formatLocalDate();
+  const todayStr = formatLocalDate(now);
+  const streak = getCompletionStreak(tasks, now);
   const tomorrowDate = new Date();
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
   const tomorrowStr = formatLocalDate(tomorrowDate);
@@ -32,6 +50,7 @@ export const DashboardScreen: React.FC = () => {
   
   const todayAllTasks = tasks.filter((t) => t.due_date === todayStr && t.status !== 'cancelled');
   const todayTasks = activeTasks.filter((t) => t.due_date === todayStr);
+  const nextTask = todayTasks.length === 0 ? getNextTask(tasks, now) : null;
   const overdueTasks = activeTasks
     .filter((t) => t.due_date && t.due_date < todayStr)
     .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''));
@@ -74,6 +93,13 @@ export const DashboardScreen: React.FC = () => {
       showsVerticalScrollIndicator={false}
     >
       <Header onSyncPress={() => openModal({ type: 'sync_status' })} />
+
+      {!isLoading && !loadError && streak > 0 ? (
+        <View style={[styles.streakChip, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.full }]}>
+          <Icon name="flame" size={14} color={colors.warning} />
+          <Text style={[styles.actionLabel, { color: colors.textPrimary }]}>{streak}-day streak</Text>
+        </View>
+      ) : null}
 
       {/* Daily Progress Card - Linear & Things 3 styled */}
       <View
@@ -119,7 +145,6 @@ export const DashboardScreen: React.FC = () => {
           ) : null}
         </View>
 
-        {todayAllTasks.length > 0 ? (
           <View style={styles.cardRight}>
             <ProgressRing
               progress={todayProgress}
@@ -130,7 +155,25 @@ export const DashboardScreen: React.FC = () => {
               subText="DONE"
             />
           </View>
-        ) : null}
+      </View>
+
+      <View style={[styles.briefCard, { backgroundColor: colors.surface, borderColor: colors.cardBorder, borderRadius: borderRadius.xl }]}>
+        <View style={styles.briefHeading}>
+          <Icon name="sparkles" size={16} color={colors.accentLight} />
+          <Text style={[styles.actionLabel, { color: colors.textPrimary }]}>Daily AI brief</Text>
+        </View>
+        <Text numberOfLines={2} style={[styles.cardDesc, { color: colors.textSecondary }]}>
+          {isLoading ? 'Loading your brief…' : loadError ? 'Brief unavailable until tasks are loaded.' : getDailyBrief(tasks, now)}
+        </Text>
+        {loadError ? (
+          <Pressable onPress={() => void refreshTasks()}>
+            <Text style={[styles.viewAllText, { color: colors.accentLight, marginTop: 8 }]}>Retry</Text>
+          </Pressable>
+        ) : (
+          <Pressable accessibilityRole="button" onPress={() => switchTab('asta')}>
+            <Text style={[styles.viewAllText, { color: colors.accentLight, marginTop: 8 }]}>Ask ASTA ›</Text>
+          </Pressable>
+        )}
       </View>
 
       {/* Quick Action Buttons */}
@@ -162,20 +205,71 @@ export const DashboardScreen: React.FC = () => {
         ))}
       </View>
 
-      {activeTasks.length === 0 ? (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}
+        contentContainerStyle={styles.chipRow}>
+        {([
+          { label: 'Voice Note', icon: 'mic', action: () => openModal({ type: 'notes' }) },
+          { label: 'Ask ASTA', icon: 'asta', action: () => switchTab('asta') },
+          { label: 'Add Deadline', icon: 'calendar', action: () => openModal({ type: 'create_task', focusDueDate: true }) },
+        ] as const).map((item) => (
+          <Pressable key={item.label} accessibilityRole="button" onPress={item.action}
+            style={[styles.actionChip, { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, borderRadius: borderRadius.full }]}>
+            <Icon name={item.icon} size={15} color={colors.accentLight} />
+            <Text style={[styles.actionLabel, { color: colors.textPrimary }]}>{item.label}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+
+      {Platform.OS === 'android' && (
+        <Pressable accessibilityRole="button" onPress={addHomeWidget}
+          style={{ paddingHorizontal: spacing.lg, paddingVertical: 10 }}>
+          <Text style={{ color: colors.accentLight, fontWeight: '700' }}>Add ASTA home widget</Text>
+        </Pressable>
+      )}
+
+      {!isLoading && !loadError && nextTask ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Next up, ${nextTask.title}, ${formatNextDue(nextTask, now)}`}
+          onPress={() => openModal({ type: 'task_details', taskId: nextTask.local_id })}
+          style={[styles.nextCard, { backgroundColor: colors.surface, borderColor: colors.cardBorder, borderRadius: borderRadius.xl }]}
+        >
+          <Text style={[styles.cardEyebrow, { color: colors.accentLight }]}>NEXT UP</Text>
+          <Text style={[styles.cardTitle, { color: colors.textPrimary }]} numberOfLines={2}>{nextTask.title}</Text>
+          <Text style={[styles.cardDesc, { color: colors.textSecondary }]}>
+            {formatFriendlyDate(nextTask.due_date)} · {nextTask.due_time || 'All day'}
+          </Text>
+          <Text style={[styles.actionLabel, { color: colors.accentLight, marginTop: 8 }]}>{formatNextDue(nextTask, now)} ›</Text>
+        </Pressable>
+      ) : null}
+
+      {!isLoading && !loadError && todayTasks.length === 0 && !nextTask ? (
         <View style={[styles.emptyState, { backgroundColor: colors.surface, borderColor: colors.cardBorder, borderRadius: borderRadius.xl }]}>
           <View style={[styles.emptyIcon, { backgroundColor: colors.surfaceSubtle, borderRadius: borderRadius.full }]}>
             <Icon name="check" size={22} color={colors.accentLight} />
           </View>
-          <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>{tasks.length === 0 ? 'A fresh start' : 'All caught up'}</Text>
+          <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>All caught up</Text>
           <Text style={[styles.emptyDescription, { color: colors.textSecondary }]}>
             {tasks.length === 0
               ? 'No tasks on your list yet. Add one and ASTA will help you keep it on track.'
               : 'No active tasks right now. You can review completed work in Tasks.'}
           </Text>
           <Pressable onPress={() => openModal({ type: 'create_task' })} style={[styles.emptyButton, { backgroundColor: colors.accent }]}>
-            <Text style={styles.emptyButtonText}>Create your first task</Text>
+            <Text style={styles.emptyButtonText}>{tasks.length === 0 ? 'Create your first task' : 'Create a task'}</Text>
           </Pressable>
+        </View>
+      ) : null}
+
+      {isLoading || loadError ? (
+        <View style={[styles.emptyState, { backgroundColor: colors.surface, borderColor: colors.cardBorder, borderRadius: borderRadius.xl }]}>
+          <Text style={[styles.emptyDescription, { color: colors.textSecondary }]}>
+            {isLoading ? 'Loading your tasks…' : 'Could not load your tasks on this device.'}
+          </Text>
+          {loadError && !isLoading ? (
+            <Pressable onPress={() => void refreshTasks()} style={[styles.emptyButton, { backgroundColor: colors.accent }]}>
+              <Text style={styles.emptyButtonText}>Retry</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 
@@ -257,6 +351,13 @@ export const DashboardScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  chipScroll: { flexGrow: 0, marginBottom: 16 },
+  chipRow: { gap: 8 },
+  actionChip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 9 },
+  briefCard: { padding: 16, borderWidth: 1, marginBottom: 16 },
+  briefHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  nextCard: { padding: 18, borderWidth: 1, marginBottom: 22 },
+  streakChip: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, marginBottom: 12 },
   container: {
     flex: 1,
   },

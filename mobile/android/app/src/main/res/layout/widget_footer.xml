@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent"
+  android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+  <TextView android:id="@+id/widget_open" android:layout_width="0dp" android:layout_weight="1" android:layout_height="32dp"
+    android:background="@drawable/widget_button" android:gravity="center" android:text="Open ASTA" android:textColor="@color/widget_text" android:textSize="12sp"/>
+  <TextView android:id="@+id/widget_focus" android:layout_width="0dp" android:layout_weight="1" android:layout_height="32dp"
+    android:layout_marginStart="4dp" android:background="@drawable/widget_chip" android:gravity="center"
+    android:text="Focus" android:textColor="@color/widget_accent_light" android:textSize="12sp"/>
+  <TextView android:id="@+id/widget_ask" android:layout_width="0dp" android:layout_weight="1" android:layout_height="32dp"
+    android:layout_marginStart="4dp" android:background="@drawable/widget_chip" android:gravity="center"
+    android:text="Ask" android:textColor="@color/widget_accent_light" android:textSize="12sp"/>
+</LinearLayout>

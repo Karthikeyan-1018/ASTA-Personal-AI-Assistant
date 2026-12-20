@@ -6,12 +6,15 @@ import {
   Pressable,
   ScrollView,
   Modal,
-  Alert,
+  AppState,
+  Linking,
 } from 'react-native';
 import { useTheme } from '../../theme/themeContext';
 import { useTasks } from '../../hooks/useTasksContext';
 import { FocusSessionType, FocusSession } from '../../types/focus';
-import { recordFocusSession, getRecentFocusSessions, getFocusStats } from '../../database/focusRepository';
+import { getRecentFocusSessions, getFocusStats } from '../../database/focusRepository';
+import { readTimer, startTimer, stopTimer, getFocusSettings, saveFocusSettings, getNextFocusPhase, FocusSettings, TimerState } from '../../services/focusTimer';
+import { notificationService } from '../../services/notificationService';
 import { ProgressRing } from '../../components/common/ProgressRing';
 import { Icon } from '../../components/common/Icon';
 
@@ -33,83 +36,147 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ initialTaskId, onClose
   const [stats, setStats] = useState({ totalMinutes: 0, totalSessions: 0, todayMinutes: 0 });
   const [showTaskPicker, setShowTaskPicker] = useState(false);
 
-  const timerRef = useRef<any>(null);
-
-  // Load history and stats
+  const [settings, setSettings] = useState<FocusSettings>({ focus: 25, short: 5, long: 15 });
+  const [showSettings, setShowSettings] = useState(false);
+  const [timer, setTimer] = useState<TimerState | null>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const actionInProgress = useRef(false);
+  const revision = useRef(0);
+  const wasRunning = useRef(false);
+  const previousType = useRef<FocusSessionType>('pomodoro');
+  const statsLoaded = useRef(false);
+  const initialized = useRef(false);
+  const applyTimer = (state: TimerState | null) => {
+    setTimer(state);
+    if (!state) { setIsActive(false); return; }
+    setSelectedTaskId(state.taskId);
+    setSessionType(state.type);
+    setTotalSeconds(state.duration);
+    setRemainingSeconds(state.end ? Math.max(0, Math.ceil((state.end - Date.now()) / 1000)) : state.remaining);
+    setIsActive(Boolean(state.end));
+  };
   const refreshStats = async () => {
     try {
-      const s = await getFocusStats();
-      const rec = await getRecentFocusSessions(5);
-      setStats(s);
-      setRecentSessions(rec);
-    } catch {
-      // ignore
-    }
+      setStats(await getFocusStats());
+      setRecentSessions(await getRecentFocusSessions(5));
+    } catch { setError('Focus history could not be loaded.'); }
   };
-
   useEffect(() => {
-    refreshStats();
-  }, []);
-
-  // Timer Tick
-  useEffect(() => {
-    if (isActive && remainingSeconds > 0) {
-      timerRef.current = setInterval(() => {
-        setRemainingSeconds((prev) => {
-          if (prev <= 1) {
-            clearInterval(timerRef.current!);
-            handleCompleteSession();
-            return 0;
+    let mounted = true;
+    getFocusSettings().then((s) => { if (mounted) setSettings(s); });
+    const sync = async () => {
+      if (actionInProgress.current) return;
+      const currentRevision = revision.current;
+      try {
+        const state = await readTimer();
+        if (!mounted || currentRevision !== revision.current) return;
+        if (!initialized.current) {
+          initialized.current = true;
+          if (!state) {
+            const [phase, lengths] = await Promise.all([getNextFocusPhase(), getFocusSettings()]);
+            if (!mounted || currentRevision !== revision.current) return;
+            setSessionType(phase === 'focus' ? 'pomodoro' : 'break');
+            setTotalSeconds(lengths[phase] * 60);
+            setRemainingSeconds(lengths[phase] * 60);
           }
-          return prev - 1;
-        });
-      }, 1000);
-    } else {
-      if (timerRef.current) clearInterval(timerRef.current);
-    }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
+        }
+        const finished = wasRunning.current && !state;
+        if (finished) {
+          const stats = await getFocusStats();
+          const lengths = await getFocusSettings();
+          if (!mounted || currentRevision !== revision.current) return;
+          const wasBreak = previousType.current === 'break';
+          const minutes = wasBreak ? lengths.focus : stats.totalSessions % 4 === 0 ? lengths.long : lengths.short;
+          setSessionType(wasBreak ? 'pomodoro' : 'break');
+          setTotalSeconds(minutes * 60);
+          setRemainingSeconds(minutes * 60);
+        }
+        if (state) previousType.current = state.type;
+        wasRunning.current = Boolean(state?.end);
+        applyTimer(state);
+        if (!statsLoaded.current || finished) {
+          await refreshStats();
+          statsLoaded.current = true;
+        }
+        setReady(true);
+      } catch (e) { if (mounted) { setError(e instanceof Error ? e.message : 'Focus timer could not be restored.'); setReady(true); } }
     };
-  }, [isActive, remainingSeconds]);
-
-  const handleSelectType = (type: FocusSessionType, mins: number) => {
-    setIsActive(false);
-    setSessionType(type);
-    setTotalSeconds(mins * 60);
-    setRemainingSeconds(mins * 60);
-  };
-
-  const handleStartPause = () => {
-    setIsActive((prev) => !prev);
-  };
-
-  const handleReset = () => {
-    setIsActive(false);
-    setRemainingSeconds(totalSeconds);
-  };
-
-  const handleCompleteSession = async () => {
-    setIsActive(false);
-    const durationMins = Math.round(totalSeconds / 60);
-    const focusedTask = tasks.find((t) => t.local_id === selectedTaskId);
-
+    sync();
+    const interval = setInterval(sync, 1000);
+    const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void sync(); });
+    return () => { mounted = false; clearInterval(interval); subscription.remove(); };
+  }, []);
+  useEffect(() => {
+    if (!timer?.end) return;
+    const tick = () => setRemainingSeconds(Math.max(0, Math.ceil((timer.end - Date.now()) / 1000)));
+    tick();
+    const interval = setInterval(tick, 250);
+    return () => clearInterval(interval);
+  }, [timer?.end]);
+  const handleSelectType = async (type: FocusSessionType, mins: number) => {
+    if (actionInProgress.current) return;
+    revision.current++;
+    actionInProgress.current = true; setBusy(true);
     try {
-      await recordFocusSession(
-        durationMins,
-        sessionType,
-        selectedTaskId,
-        focusedTask?.title || null
-      );
-      await refreshStats();
-      Alert.alert(
-        '✦ Session Completed!',
-        `Great job! You logged ${durationMins} minutes of dedicated focus. Keep up the momentum!`
-      );
-    } catch {
-      // ignore
-    }
+      wasRunning.current = false;
+      await stopTimer(null);
+      setTimer(null); setIsActive(false); setSessionType(type);
+      setTotalSeconds(mins * 60); setRemainingSeconds(mins * 60); setError(''); setNotice('');
+    } catch { setError('Could not reset the timer.'); }
+    finally { actionInProgress.current = false; setBusy(false); }
   };
-
+  const handleStartPause = async () => {
+    if (actionInProgress.current) return;
+    revision.current++;
+    actionInProgress.current = true; setBusy(true);
+    try {
+      setError(''); setNotice('');
+      if (isActive && timer) {
+        const paused = { ...timer, end: 0, remaining: Math.max(0, Math.ceil((timer.end - Date.now()) / 1000)) };
+        await stopTimer(paused); applyTimer(paused);
+        return;
+      }
+      const now = Date.now();
+      const remaining = timer?.remaining || remainingSeconds;
+      const next: TimerState = {
+        id: timer?.id || 'focus-' + now + '-' + Math.random().toString(36).slice(2, 8),
+        taskId: selectedTaskId, title: tasks.find((t) => t.local_id === selectedTaskId)?.title || null,
+        type: sessionType, duration: totalSeconds, start: timer?.start || now,
+        end: now + remaining * 1000, remaining
+      };
+      await startTimer(next); applyTimer(next);
+      // Android can run the timer even when notification permission is denied.
+      try {
+        if (!(await notificationService.hasPermission()) && !(await notificationService.requestPermission())) {
+          setNotice('Timer is running. Enable notifications in Android Settings to see it outside ASTA.');
+        }
+      } catch { setNotice('Timer is running. Notification permission could not be checked.'); }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not start or pause the background timer.'); }
+    finally { actionInProgress.current = false; setBusy(false); }
+  };
+  const handleReset = async () => {
+    if (actionInProgress.current) return;
+    revision.current++;
+    actionInProgress.current = true; setBusy(true);
+    try { wasRunning.current = false; await stopTimer(null); setTimer(null); setIsActive(false); setRemainingSeconds(totalSeconds); setError(''); setNotice(''); }
+    catch { setError('Could not reset the timer.'); }
+    finally { actionInProgress.current = false; setBusy(false); }
+  };
+  const updateSettings = (key: keyof FocusSettings, minutes: number) => {
+    if (minutes < 1 || minutes > 180) return;
+    const next = { ...settings, [key]: minutes };
+    setSettings(next);
+    if (!timer) {
+      const currentKey = sessionType === 'break'
+        ? (totalSeconds === settings.long * 60 ? 'long' : 'short')
+        : sessionType === 'pomodoro' ? 'focus' : null;
+      if (currentKey === key) { setTotalSeconds(minutes * 60); setRemainingSeconds(minutes * 60); }
+    }
+    saveFocusSettings(next).catch(() => setError('Could not save timer settings.'));
+  };
   const formatTime = (secs: number) => {
     const m = Math.floor(secs / 60);
     const s = secs % 60;
@@ -146,10 +213,10 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ initialTaskId, onClose
       {/* Mode Presets */}
       <View style={[styles.presetsRow, { paddingHorizontal: spacing.lg }]}>
         {[
-          { type: 'pomodoro' as FocusSessionType, label: '25m Pomodoro', mins: 25 },
+          { type: 'pomodoro' as FocusSessionType, label: settings.focus + 'm Focus', mins: settings.focus },
           { type: 'deep_work' as FocusSessionType, label: '50m Deep Work', mins: 50 },
-          { type: 'break' as FocusSessionType, label: '5m Break', mins: 5 },
-          { type: 'break' as FocusSessionType, label: '15m Long Break', mins: 15 },
+          { type: 'break' as FocusSessionType, label: settings.short + 'm Break', mins: settings.short },
+          { type: 'break' as FocusSessionType, label: settings.long + 'm Long Break', mins: settings.long },
         ].map((p, idx) => {
           const isSelected = totalSeconds === p.mins * 60;
           return (
@@ -175,6 +242,24 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ initialTaskId, onClose
             </Pressable>
           );
         })}
+      </View>
+
+      <View style={{ paddingHorizontal: spacing.lg, gap: 8 }}>
+        <Pressable onPress={() => setShowSettings(!showSettings)}>
+          <Text style={{ color: colors.accentLight }}>Timer settings</Text>
+        </Pressable>
+        {showSettings && (['focus', 'short', 'long'] as const).map((key) => (
+          <View key={key} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <Text style={{ color: colors.textSecondary, flex: 1 }}>{key} minutes</Text>
+            <Pressable onPress={() => updateSettings(key, settings[key] - 1)}><Text style={{ color: colors.accentLight }}>-</Text></Pressable>
+            <Text style={{ color: colors.textPrimary }}>{settings[key]}</Text>
+            <Pressable onPress={() => updateSettings(key, settings[key] + 1)}><Text style={{ color: colors.accentLight }}>+</Text></Pressable>
+          </View>
+        ))}
+        {!!error && <Text style={{ color: colors.warning }}>{error}</Text>}
+        {!!notice && <Pressable onPress={() => { void Linking.openSettings(); }}>
+          <Text style={{ color: colors.textSecondary }}>{notice} Open Settings</Text>
+        </Pressable>}
       </View>
 
       {/* Target Task Selection Card */}
@@ -226,7 +311,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ initialTaskId, onClose
         </Pressable>
 
         <Pressable
-          onPress={handleStartPause}
+          disabled={!ready || busy} onPress={handleStartPause}
           style={[
             styles.primaryControl,
             {

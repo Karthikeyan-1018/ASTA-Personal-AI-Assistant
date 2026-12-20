@@ -20,7 +20,7 @@ class AssistantService {
    */
   async sendMessage(query: string, currentTasks: LocalTask[]): Promise<AssistantResponse> {
     // Simulate brief processing delay
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    await new Promise<void>((resolve) => setTimeout(resolve, 800));
 
     const q = query.toLowerCase();
     const today = new Date().toISOString().slice(0, 10);

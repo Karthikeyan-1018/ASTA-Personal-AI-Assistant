@@ -21,6 +21,11 @@ export interface SubTask {
 }
 
 export interface LocalTask {
+  scheduled_start?: string | null;
+  scheduled_end?: string | null;
+  repeat_json?: string | null;
+  series_id?: string | null;
+  external_event_id?: string | null;
   local_id: string;
   server_id: number | null;
   title: string;

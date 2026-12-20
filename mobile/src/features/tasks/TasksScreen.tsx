@@ -7,11 +7,12 @@ import {
   ScrollView,
   Pressable,
 } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
+import { secureStorage } from '../../services/secureStorage';
 import { useTheme } from '../../theme/themeContext';
 import { useTasks } from '../../hooks/useTasksContext';
 import { useNavigation } from '../../navigation/NavigationContext';
 import { TaskCard } from '../../components/tasks/TaskCard';
+import { TemplatePicker } from '../../components/tasks/TemplatePicker';
 import { TaskCategory, TaskFilter, TaskSortOption, LocalTask } from '../../types/task';
 import { Icon } from '../../components/common/Icon';
 import { formatLocalDate } from '../../utils/dateUtils';
@@ -59,7 +60,7 @@ export const TasksScreen: React.FC = () => {
   const [olderVisibleCount, setOlderVisibleCount] = useState(10);
 
   useEffect(() => {
-    SecureStore.getItemAsync(GROUP_STATE_KEY).then((stored) => {
+    secureStorage.getItemAsync(GROUP_STATE_KEY).then((stored) => {
       if (stored) setCollapsedGroups((current) => ({ ...current, ...JSON.parse(stored) }));
     }).catch(() => {});
   }, []);
@@ -67,7 +68,7 @@ export const TasksScreen: React.FC = () => {
   const toggleGroup = (key: MobileCompletionGroupKey) => {
     setCollapsedGroups((current) => {
       const next = { ...current, [key]: !current[key] };
-      SecureStore.setItemAsync(GROUP_STATE_KEY, JSON.stringify(next)).catch(() => {});
+      secureStorage.setItemAsync(GROUP_STATE_KEY, JSON.stringify(next)).catch(() => {});
       return next;
     });
   };
@@ -159,6 +160,7 @@ export const TasksScreen: React.FC = () => {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <TemplatePicker />
       {/* Search & Header Bar */}
       <View style={[styles.headerArea, { paddingHorizontal: spacing.lg, paddingTop: spacing.md }]}>
         <View style={styles.titleRow}>

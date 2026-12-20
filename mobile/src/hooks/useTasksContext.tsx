@@ -18,10 +18,12 @@ import {
 } from '../database/taskRepository';
 import { syncService } from '../sync/syncService';
 import { SyncStatusInfo } from '../types/sync';
+import { generateNext } from '../database/taskSeries';
 
 interface TasksContextType {
   tasks: LocalTask[];
   isLoading: boolean;
+  loadError: string | null;
   syncStatus: SyncStatusInfo;
   refreshTasks: () => Promise<void>;
   addNewTask: (input: CreateTaskInput) => Promise<LocalTask>;
@@ -42,24 +44,36 @@ const TasksContext = createContext<TasksContextType | null>(null);
 export const TasksProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [tasks, setTasks] = useState<LocalTask[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatusInfo>(syncService.getStatusInfoSync());
 
   const refresh = useCallback(async () => {
     try {
       const data = await getAllTasks();
       setTasks(data);
-      const s = await syncService.getStatusInfo();
-      setSyncStatus(s);
+      setLoadError(null);
     } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Could not load tasks from this device.');
       console.warn('Failed to refresh tasks:', err);
     } finally {
       setIsLoading(false);
+    }
+    try {
+      setSyncStatus(await syncService.getStatusInfo());
+    } catch {
+      // Task data remains available if the sync status cannot be read.
     }
   }, []);
 
   useEffect(() => {
     let active = true;
-    void refresh();
+    void (async () => {
+      try {
+        const saved = await getAllTasks();
+        for (const task of saved) if (task.is_completed && task.repeat_json) await generateNext(task);
+      } catch { /* Existing tasks remain available for retry on the next launch. */ }
+      await refresh();
+    })();
     const unsubscribeSync = syncService.subscribe((status) => {
       setSyncStatus(status);
       // The synchronous snapshot omits SQLite queue counts; refresh them so
@@ -130,6 +144,7 @@ export const TasksProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const toggleTask = async (localId: string): Promise<LocalTask> => {
     const toggled = await toggleTaskCompletion(localId);
+    if (toggled.is_completed) await generateNext(toggled);
     await refresh();
     // Try immediately; offline changes stay queued for automatic retry.
     syncService.triggerSync().catch(() => {});
@@ -163,6 +178,7 @@ export const TasksProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       value={{
         tasks,
         isLoading,
+        loadError,
         syncStatus,
         refreshTasks: refresh,
         addNewTask,

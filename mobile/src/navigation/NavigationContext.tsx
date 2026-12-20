@@ -4,7 +4,7 @@ export type MainTab = 'home' | 'tasks' | 'calendar' | 'asta' | 'profile';
 
 export type ActiveModal =
   | null
-  | { type: 'create_task'; initialDate?: string; initialCategory?: string }
+  | { type: 'create_task'; initialDate?: string; initialCategory?: string; focusDueDate?: boolean }
   | { type: 'task_details'; taskId: string }
   | { type: 'focus_mode'; taskId?: string }
   | { type: 'notes' }

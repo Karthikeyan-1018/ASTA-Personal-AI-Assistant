@@ -15,6 +15,11 @@ import { enqueueSyncOperation } from '../sync/syncQueue';
 import { formatLocalDate } from '../utils/dateUtils';
 
 interface RawTaskRow {
+  scheduled_start?: string | null;
+  scheduled_end?: string | null;
+  repeat_json?: string | null;
+  series_id?: string | null;
+  external_event_id?: string | null;
   local_id: string;
   server_id: number | null;
   title: string;
@@ -39,7 +44,8 @@ interface RawTaskRow {
 function parseTaskRow(row: RawTaskRow): LocalTask {
   let tags: string[] = [];
   try {
-    tags = row.tags_json ? JSON.parse(row.tags_json) : [];
+    const parsed: unknown = row.tags_json ? JSON.parse(row.tags_json) : [];
+    tags = Array.isArray(parsed) ? parsed.filter((tag): tag is string => typeof tag === 'string') : [];
   } catch {
     tags = [];
   }
@@ -58,6 +64,11 @@ function parseTaskRow(row: RawTaskRow): LocalTask {
   else if (row.sync_state === 'sync_failed') normalizedSyncState = 'sync_failed';
 
   return {
+    scheduled_start: row.scheduled_start,
+    scheduled_end: row.scheduled_end,
+    repeat_json: row.repeat_json,
+    series_id: row.series_id,
+    external_event_id: row.external_event_id,
     local_id: row.local_id,
     server_id: row.server_id,
     title: row.title,
@@ -83,7 +94,7 @@ function parseTaskRow(row: RawTaskRow): LocalTask {
 export async function getAllTasks(): Promise<LocalTask[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<RawTaskRow>(
-    'SELECT * FROM mobile_tasks ORDER BY created_at DESC'
+    'SELECT t.*, d.scheduled_start, d.scheduled_end, d.repeat_json, d.series_id, d.external_event_id FROM mobile_tasks t LEFT JOIN task_local_details d ON d.task_id = t.local_id ORDER BY t.created_at DESC'
   );
   return rows.map(parseTaskRow);
 }
@@ -91,16 +102,16 @@ export async function getAllTasks(): Promise<LocalTask[]> {
 export async function getTaskById(localId: string): Promise<LocalTask | null> {
   const db = await getDatabase();
   const row = await db.getFirstAsync<RawTaskRow>(
-    'SELECT * FROM mobile_tasks WHERE local_id = ?',
+    'SELECT t.*, d.scheduled_start, d.scheduled_end, d.repeat_json, d.series_id, d.external_event_id FROM mobile_tasks t LEFT JOIN task_local_details d ON d.task_id = t.local_id WHERE t.local_id = ?',
     [localId]
   );
   return row ? parseTaskRow(row) : null;
 }
 
-export async function createTask(input: CreateTaskInput): Promise<LocalTask> {
+export async function createTask(input: CreateTaskInput, fixedId?: string): Promise<LocalTask> {
   const db = await getDatabase();
   const now = new Date().toISOString();
-  const localId = `asta-task-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const localId = fixedId || `asta-task-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
   const category = input.category || 'other';
   const priority = input.priority || 'medium';
@@ -252,6 +263,7 @@ export async function deleteTask(localId: string): Promise<void> {
   if (!existing) return;
 
   await db.runAsync('DELETE FROM mobile_tasks WHERE local_id = ?', [localId]);
+    await db.runAsync('DELETE FROM task_local_details WHERE task_id = ?', localId);
   await enqueueSyncOperation('task', localId, 'DELETE', { local_id: localId, server_id: existing.server_id });
 }
 

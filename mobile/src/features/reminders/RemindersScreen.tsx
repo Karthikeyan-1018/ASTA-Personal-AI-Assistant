@@ -43,7 +43,7 @@ export const RemindersScreen: React.FC<RemindersScreenProps> = ({ onClose }) => 
       }
     }).catch((error: any) => {
       if (active) {
-        setNotificationError(error?.message || 'Notifications are unavailable in this Expo runtime.');
+        setNotificationError(error?.message || 'Notifications are unavailable in this app build.');
         setPermissionsReady(true);
       }
     });
@@ -111,8 +111,8 @@ export const RemindersScreen: React.FC<RemindersScreenProps> = ({ onClose }) => 
         }
         setNotificationError(null);
       } catch (error: any) {
-        setNotificationError(error?.message || 'Notifications are unavailable in this Expo runtime.');
-        Alert.alert('Notifications unavailable', error?.message || 'Use a compatible Expo Go version or an ASTA development build.');
+        setNotificationError(error?.message || 'Notifications are unavailable in this app build.');
+        Alert.alert('Notifications unavailable', error?.message || 'Check notification permission in Android Settings and try again.');
         return;
       }
     }

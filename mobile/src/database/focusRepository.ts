@@ -63,15 +63,18 @@ export async function getFocusStats(): Promise<{
   todayMinutes: number;
 }> {
   const db = await getDatabase();
-  const todayPrefix = new Date().toISOString().slice(0, 10);
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
 
   const total = await db.getFirstAsync<{ sum_min: number | null; count: number }>(
-    'SELECT SUM(duration_minutes) as sum_min, COUNT(*) as count FROM focus_sessions'
+    "SELECT SUM(duration_minutes) as sum_min, COUNT(*) as count FROM focus_sessions WHERE session_type != 'break'"
   );
 
   const today = await db.getFirstAsync<{ sum_min: number | null }>(
-    'SELECT SUM(duration_minutes) as sum_min FROM focus_sessions WHERE completed_at LIKE ?',
-    [`${todayPrefix}%`]
+    "SELECT SUM(duration_minutes) as sum_min FROM focus_sessions WHERE session_type != 'break' AND completed_at >= ? AND completed_at < ?",
+    [start.toISOString(), end.toISOString()]
   );
 
   return {
@@ -79,4 +82,29 @@ export async function getFocusStats(): Promise<{
     totalSessions: total?.count || 0,
     todayMinutes: today?.sum_min || 0,
   };
+}
+
+export async function getTaskFocusMinutes(taskId: string): Promise<number> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ total: number | null }>(
+    "SELECT SUM(duration_minutes) AS total FROM focus_sessions WHERE task_id = ? AND session_type != 'break'", taskId);
+  return row?.total || 0;
+}
+
+export async function getWeeklyFocus(): Promise<{ day: string; minutes: number }[]> {
+  const db = await getDatabase();
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - 6 + index);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    return { start, end };
+  });
+  return Promise.all(days.map(async ({ start, end }) => {
+    const row = await db.getFirstAsync<{ total: number | null }>(
+      "SELECT SUM(duration_minutes) AS total FROM focus_sessions WHERE session_type != 'break' AND completed_at >= ? AND completed_at < ?",
+      start.toISOString(), end.toISOString());
+    return { day: start.toLocaleDateString([], { weekday: 'short' }), minutes: row?.total || 0 };
+  }));
 }

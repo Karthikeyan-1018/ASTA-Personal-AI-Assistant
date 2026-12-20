@@ -20,12 +20,14 @@ import { useTasks } from '../../hooks/useTasksContext';
 import { TaskCategory, TaskPriority } from '../../types/task';
 import { Icon } from '../common/Icon';
 import { formatLocalDate } from '../../utils/dateUtils';
+import { parseTaskTags } from '../../utils/taskFields';
 
 interface TaskFormBottomSheetProps {
   visible: boolean;
   onClose: () => void;
   initialDate?: string;
   initialCategory?: string;
+  focusDueDate?: boolean;
 }
 
 const PRIORITIES: TaskPriority[] = ['low', 'medium', 'high', 'urgent'];
@@ -63,6 +65,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
   onClose,
   initialDate,
   initialCategory,
+  focusDueDate,
 }) => {
   const { colors, borderRadius, spacing } = useTheme();
   const { addNewTask } = useTasks();
@@ -87,6 +90,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
   );
   const [dueDate, setDueDate] = useState(initialDate || formatLocalDate());
   const [dueTime, setDueTime] = useState('');
+  const [tags, setTags] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [titleError, setTitleError] = useState(false);
   const [pickerMode, setPickerMode] = useState<PickerMode | null>(null);
@@ -104,6 +108,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
       setDescription('');
       setPriority('medium');
       setDueTime('');
+      setTags('');
     }
   }, [visible, initialDate, initialCategory]);
 
@@ -165,6 +170,7 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
         priority,
         due_date: trimmedDueDate || null,
         due_time: trimmedDueTime || null,
+        tags: parseTaskTags(tags),
       });
       Keyboard.dismiss();
       onClose();
@@ -208,7 +214,8 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}
+      onShow={() => { if (focusDueDate) openPicker('date'); }}>
       <KeyboardAvoidingView
         style={styles.overlay}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -333,6 +340,11 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
                 );
               })}
             </View>
+            {dueTime ? (
+              <Pressable onPress={() => setDueTime('')} accessibilityRole="button">
+                <Text style={[styles.chipText, { color: colors.accentLight }]}>Clear due time</Text>
+              </Pressable>
+            ) : null}
 
             {/* Native date and time pickers */}
             <View style={styles.inputRow}>
@@ -417,6 +429,12 @@ export const TaskFormBottomSheet: React.FC<TaskFormBottomSheetProps> = ({
                 );
               })}
             </View>
+
+            <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>TAGS</Text>
+            <TextInput value={tags} onChangeText={setTags} placeholder="Add tags, separated by commas"
+              placeholderTextColor={colors.textMuted}
+              style={[styles.descInput, { color: colors.textPrimary, backgroundColor: colors.inputBackground,
+                borderColor: colors.inputBorder, borderRadius: borderRadius.md }]} />
 
             {/* Category Selector */}
             <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>CATEGORY</Text>

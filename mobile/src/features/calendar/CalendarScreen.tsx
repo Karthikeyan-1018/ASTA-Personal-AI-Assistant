@@ -1,10 +1,11 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   Pressable,
+  Alert,
 } from 'react-native';
 import { useTheme } from '../../theme/themeContext';
 import { useTasks } from '../../hooks/useTasksContext';
@@ -12,6 +13,8 @@ import { useNavigation } from '../../navigation/NavigationContext';
 import { TaskCard } from '../../components/tasks/TaskCard';
 import { getMonthDays, getWeekDays, formatDateWithWeekday, formatLocalDate, parseLocalDate } from '../../utils/dateUtils';
 import { Icon } from '../../components/common/Icon';
+import { CalendarSyncControls } from '../../components/CalendarSyncControls';
+import { CalendarEvent, getCalendarEvents } from '../../database/localPlanner';
 
 type CalendarViewMode = 'month' | 'week';
 
@@ -27,6 +30,16 @@ export const CalendarScreen: React.FC = () => {
   const [currentMonthIndex, setCurrentMonthIndex] = useState(today.getMonth()); // 0-11
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [viewMode, setViewMode] = useState<CalendarViewMode>('month');
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [eventError, setEventError] = useState('');
+  const refreshEvents = useCallback(async () => {
+    try { setEvents(await getCalendarEvents()); setEventError(''); }
+    catch { setEventError('Could not load imported events.'); }
+  }, []);
+  useEffect(() => { void refreshEvents(); }, [refreshEvents]);
+  const selectedEvents = events.filter((event) =>
+    formatLocalDate(new Date(event.start_at)) <= selectedDate &&
+    formatLocalDate(new Date(Date.parse(event.end_at) - 1)) >= selectedDate);
 
   // Month navigation
   const prevMonth = () => {
@@ -59,9 +72,17 @@ export const CalendarScreen: React.FC = () => {
       if (t.due_date) {
         map.set(t.due_date, (map.get(t.due_date) || 0) + 1);
       }
+      if (t.scheduled_start) {
+        const date = formatLocalDate(new Date(t.scheduled_start));
+        if (date !== t.due_date) map.set(date, (map.get(date) || 0) + 1);
+      }
+    }
+    for (const event of events) {
+      const date = formatLocalDate(new Date(event.start_at));
+      map.set(date, (map.get(date) || 0) + 1);
     }
     return map;
-  }, [tasks]);
+  }, [tasks, events]);
 
   const monthDays = useMemo(
     () => getMonthDays(currentYear, currentMonthIndex),
@@ -85,7 +106,8 @@ export const CalendarScreen: React.FC = () => {
 
   // Tasks for the selected date
   const selectedDayTasks = useMemo(() => {
-    return tasks.filter((t) => t.due_date === selectedDate);
+    return tasks.filter((t) => t.due_date === selectedDate ||
+      (t.scheduled_start && formatLocalDate(new Date(t.scheduled_start)) === selectedDate));
   }, [tasks, selectedDate]);
 
   return (
@@ -309,6 +331,8 @@ export const CalendarScreen: React.FC = () => {
         </View>
       ) : null}
 
+      <CalendarSyncControls onChanged={refreshEvents} />
+      {!!eventError && <Text style={{ color: colors.warning, paddingHorizontal: spacing.lg }}>{eventError}</Text>}
       {/* Selected Day Header & Add Task CTA */}
       <View style={[styles.agendaHeaderRow, { paddingHorizontal: spacing.lg }]}>
         <View>
@@ -316,7 +340,7 @@ export const CalendarScreen: React.FC = () => {
             Agenda · {formatDateWithWeekday(selectedDate)}
           </Text>
           <Text style={[styles.agendaSubtitle, { color: colors.textSecondary }]}>
-            {selectedDayTasks.length} {selectedDayTasks.length === 1 ? 'deadline' : 'deadlines'} scheduled
+            {selectedDayTasks.length + selectedEvents.length} items scheduled
           </Text>
         </View>
 
@@ -333,7 +357,7 @@ export const CalendarScreen: React.FC = () => {
 
       {/* Selected Day Task List */}
       <View style={{ paddingHorizontal: spacing.lg }}>
-        {selectedDayTasks.length === 0 ? (
+        {selectedDayTasks.length === 0 && selectedEvents.length === 0 ? (
           <View
             style={[
               styles.emptyDayCard,
@@ -355,6 +379,14 @@ export const CalendarScreen: React.FC = () => {
             <TaskCard key={task.local_id} task={task} onToggle={toggleTask} />
           ))
         )}
+        {selectedEvents.map((event) => <Pressable key={event.id}
+          onPress={() => Alert.alert(event.title, new Date(event.start_at).toLocaleString() + ' – ' +
+            new Date(event.end_at).toLocaleString() + '\n' + (event.calendar_name || 'Device calendar'))}
+          style={{ padding: 14, marginBottom: 8, borderWidth: 1, borderColor: colors.cardBorder,
+            backgroundColor: colors.surface, borderRadius: borderRadius.md }}>
+          <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>{event.title}</Text>
+          <Text style={{ color: colors.textSecondary }}>{new Date(event.start_at).toLocaleString()} · {event.calendar_name}</Text>
+        </Pressable>)}
       </View>
     </ScrollView>
   );

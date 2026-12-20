@@ -1,0 +1,4 @@
+<TextView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_overdue_label"
+  android:layout_width="match_parent" android:layout_height="wrap_content"
+  android:paddingTop="6dp" android:paddingBottom="4dp"
+  android:textColor="@color/widget_urgent" android:textSize="12sp" android:textStyle="bold"/>

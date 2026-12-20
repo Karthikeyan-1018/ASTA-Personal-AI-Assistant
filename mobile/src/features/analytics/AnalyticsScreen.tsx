@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { getWeeklyFocus } from '../../database/focusRepository';
 import {
   View,
   Text,
@@ -18,6 +19,14 @@ interface AnalyticsScreenProps {
 export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onClose }) => {
   const { colors, borderRadius, spacing } = useTheme();
   const { tasks } = useTasks();
+  const [focusDays, setFocusDays] = useState<{ day: string; minutes: number }[] | null>(null);
+  const [focusError, setFocusError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    getWeeklyFocus().then((days) => { if (active) setFocusDays(days); })
+      .catch(() => { if (active) setFocusError(true); });
+    return () => { active = false; };
+  }, [tasks]);
 
   const total = tasks.length;
   const completed = tasks.filter((t) => t.is_completed || t.status === 'completed').length;
@@ -52,6 +61,24 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({ onClose }) => 
       contentContainerStyle={[styles.content, { paddingBottom: 110 }]}
       showsVerticalScrollIndicator={false}
     >
+      <View style={[styles.chartCard, { backgroundColor: colors.surface, borderColor: colors.cardBorder, borderRadius: borderRadius.lg }]}>
+        <Text style={[styles.chartTitle, { color: colors.textPrimary }]}>Weekly focus</Text>
+        <Text style={[styles.chartSub, { color: colors.textMuted }]}>Minutes per day · last 7 days</Text>
+        {focusError ? <Text style={{ color: colors.warning }}>Focus history unavailable.</Text> :
+          !focusDays ? <Text style={{ color: colors.textMuted }}>Loading…</Text> :
+          <View style={styles.barsContainer}>
+            {focusDays.map(({ day, minutes }, index) => (
+              <View key={index} style={styles.barCol}>
+                <Text style={{ color: colors.textSecondary }}>{minutes}</Text>
+                <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
+                  <View style={[styles.barFill, { backgroundColor: colors.accent,
+                    height: (100 * minutes / Math.max(1, ...focusDays.map((d) => d.minutes))) + '%' }]} />
+                </View>
+                <Text style={{ color: colors.textMuted }}>{day}</Text>
+              </View>
+            ))}
+          </View>}
+      </View>
       {/* Header */}
       <View style={[styles.topRow, { paddingHorizontal: spacing.lg, paddingTop: spacing.md }]}>
         <View>

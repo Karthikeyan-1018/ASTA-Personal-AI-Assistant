@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useColorScheme } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
-import { darkColors, lightColors, ThemeColors } from './colors';
+import { secureStorage } from '../services/secureStorage';
+import { AccentName, accentOptions, darkColors, lightColors, ThemeColors, withAccent } from './colors';
 import { spacing, borderRadius, elevation } from './spacing';
 import { typography } from './typography';
 
@@ -16,21 +16,25 @@ interface ThemeContextType {
   elevation: typeof elevation;
   typography: typeof typography;
   setMode: (mode: ThemeMode) => Promise<void>;
+  accent: AccentName;
+  setAccent: (accent: AccentName) => Promise<void>;
   toggleTheme: () => Promise<void>;
 }
 
 const THEME_STORAGE_KEY = 'asta.theme_mode';
+const ACCENT_STORAGE_KEY = 'asta.theme_accent';
 
 const ThemeContext = createContext<ThemeContextType | null>(null);
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const systemScheme = useColorScheme();
   const [mode, setModeState] = useState<ThemeMode>('dark');
+  const [accent, setAccentState] = useState<AccentName>('Indigo');
 
   useEffect(() => {
     (async () => {
       try {
-        const saved = await SecureStore.getItemAsync(THEME_STORAGE_KEY);
+        const saved = await secureStorage.getItemAsync(THEME_STORAGE_KEY);
         if (saved === 'dark' || saved === 'light' || saved === 'system') {
           setModeState(saved);
         }
@@ -40,16 +44,24 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     })();
   }, []);
 
+  useEffect(() => {
+    void secureStorage.getItemAsync(ACCENT_STORAGE_KEY).then((saved) => {
+      const option = accentOptions.find((item) => item.name === saved);
+      if (option) setAccentState(option.name);
+    }).catch(() => {});
+  }, []);
+
   const isDark = mode === 'system' ? systemScheme === 'dark' : mode === 'dark';
-  const colors = isDark ? darkColors : lightColors;
+  const colors = withAccent(isDark ? darkColors : lightColors, accent);
+
+  const setAccent = async (next: AccentName) => {
+    await secureStorage.setItemAsync(ACCENT_STORAGE_KEY, next);
+    setAccentState(next);
+  };
 
   const setMode = async (newMode: ThemeMode) => {
+    await secureStorage.setItemAsync(THEME_STORAGE_KEY, newMode);
     setModeState(newMode);
-    try {
-      await SecureStore.setItemAsync(THEME_STORAGE_KEY, newMode);
-    } catch {
-      // ignore
-    }
   };
 
   const toggleTheme = async () => {
@@ -68,6 +80,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         elevation,
         typography,
         setMode,
+        accent,
+        setAccent,
         toggleTheme,
       }}
     >
